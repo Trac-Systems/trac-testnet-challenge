@@ -16,6 +16,10 @@ async function snapshot(network, { lockId, signal } = {}) {
     escrow: lockId ? await node.getHtlc(lockId) : null,
   })));
   signal?.throwIfAborted();
+  const length = Math.min(...network.nodes.map(node => node.getConfirmedLength()));
+  const hashes = await Promise.all(network.nodes.map(node => node.state.base.view.core.treeHash(length)));
+  assert.ok(length > 0 && hashes.every(hash => hash.equals(hashes[0])),
+    'Private nodes disagree on the signed view hash.');
   for (const view of views.slice(1)) {
     assert.deepEqual(view.accounts, views[0].accounts, 'Private nodes disagree on signed account state.');
     assert.deepEqual(view.escrow, views[0].escrow, 'Private nodes disagree on signed escrow state.');
@@ -44,7 +48,9 @@ async function rpcSuccess(ctx, route, payload) {
   assert.ok(result && /^[a-f0-9]{64}$/.test(result.tx) &&
     Number.isSafeInteger(result.signedLength) && Number.isSafeInteger(result.unsignedLength) &&
     typeof result.message === 'string', 'The MSB RPC success response has unexpected fields.');
-  await network.confirmed(result.tx, { signal });
+  // A submitted transaction may still settle when the operator stops a mission.
+  await network.confirmed(result.tx);
+  signal?.throwIfAborted();
   return result.tx;
 }
 

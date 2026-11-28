@@ -6,7 +6,7 @@ import { readJson, writeJson } from './storage.mjs';
 import { scenarios } from './scenarios.mjs';
 
 const validAreas = ['all', ...new Set(scenarios.map(item => item.area))];
-const coveredUnits = value => value === '0' ? 0n : amountInUnits(value);
+const coveredUnits = value => amountInUnits(value, { allowZero: true });
 
 export class Missions {
   constructor(data) {
@@ -98,6 +98,7 @@ export class Missions {
           lastWrite = performance.now();
         };
         evidence = await scenario.run({ network, signal: scenarioSignal, spend, artifacts: this.artifacts });
+        scenarioSignal.throwIfAborted();
         if (evidence?.ok === false) {
           state = 'fail';
           message = evidence.message;

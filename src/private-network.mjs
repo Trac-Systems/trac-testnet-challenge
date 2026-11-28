@@ -103,12 +103,13 @@ export class PrivateNetwork {
 
   async submitRpc(path, payload, signal) {
     assertPrivate(this.primary);
+    signal?.throwIfAborted();
     const response = await fetch(this.rpc.url + path, {
       method: 'POST',
       redirect: 'error',
       headers: { authorization: 'Bearer ' + this.#rpcToken, 'content-type': 'application/json' },
       body: JSON.stringify({ payload: Buffer.from(JSON.stringify(payload)).toString('base64') }),
-      signal: AbortSignal.any([AbortSignal.timeout(20_000), ...(signal ? [signal] : [])]),
+      signal: AbortSignal.timeout(20_000),
     });
     return { status: response.status, body: await response.json() };
   }

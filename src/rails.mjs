@@ -65,12 +65,12 @@ export function assertPrivate(node) {
   }
 }
 
-export function amountInUnits(amount) {
+export function amountInUnits(amount, { allowZero = false } = {}) {
   if (typeof amount !== 'string' || !/^\d{1,39}(\.\d{1,18})?$/.test(amount)) {
     throw new Error('Enter a TNK amount with up to 18 decimal places.');
   }
   const units = decimalStringToBigInt(amount);
-  if (units <= 0n) throw new Error('The TNK amount must be greater than zero.');
+  if (units === 0n && !allowZero) throw new Error('The TNK amount must be greater than zero.');
   return units;
 }
 

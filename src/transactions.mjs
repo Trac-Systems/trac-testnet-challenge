@@ -16,8 +16,10 @@ export async function transfer(network, { from, to, amount }, signal) {
   amountInUnits(amount);
   await readyValidator(node, signal);
   const prepared = await node.prepareTransferOperation(to, amount);
+  signal?.throwIfAborted();
   const tx = await node.submitPreparedTransferOperation(prepared);
-  await network.confirmed(tx, { signal });
+  await network.confirmed(tx);
+  signal?.throwIfAborted();
   return { tx };
 }
 

@@ -85,7 +85,8 @@
       "node1.hyperdht.org",
       "node2.hyperdht.org",
       "node3.hyperdht.org",
-      "api.github.com"
+      "api.github.com",
+      "github.com"
     ],
     "money": true,
     "moneyTools": [
