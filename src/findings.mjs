@@ -1,0 +1,121 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { privateDir, readJson, writeJson } from './storage.mjs';
+import { scenarios } from './scenarios.mjs';
+
+const repo = 'Trac-Systems/main_settlement_bus';
+const root = 'https://github.com/' + repo;
+const fingerprintPattern = /^[a-f0-9]{64}$/;
+
+export function runGh(args, input) {
+  const env = { ...process.env, GH_PROMPT_DISABLED: '1' };
+  for (const key of Object.keys(env)) {
+    if (/^(LAB_|GH_TOKEN$|GITHUB_TOKEN$|GH_ENTERPRISE_TOKEN$|GITHUB_ENTERPRISE_TOKEN$|GH_HOST$)/.test(key)) delete env[key];
+  }
+  return new Promise((resolve, reject) => {
+    const child = execFile('gh', args, { env, timeout: 25_000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+      if (error) reject(new Error('GitHub CLI could not complete the request. Check your own GitHub login and repository access.'));
+      else resolve(stdout);
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+}
+
+function requiredText(value, max, name) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) {
+    throw new Error('Enter ' + name + ' of at most ' + max + ' characters.');
+  }
+  return value.trim();
+}
+
+function description(finding) {
+  return [
+    'MSB 0.3.0-beta.4, private Lab network',
+    '## Reproduction', 'Mission: ' + finding.repro.mission, finding.repro.steps,
+    '## Evidence', finding.evidence, '<!-- msb-lab:' + finding.fingerprint + ' -->',
+  ].join('\n\n');
+}
+
+function githubUrl(value, type) {
+  const relative = typeof value === 'string' && value.startsWith(root + '/') ? value.slice(root.length) : '';
+  const path = type === 'issue' ? /^\/issues\/\d+$/ : /^\/security\/advisories\/GHSA-[a-z0-9-]+$/;
+  if (!path.test(relative)) throw new Error('GitHub CLI did not return a report link.');
+  return value;
+}
+
+export class Findings {
+  constructor(data, gh = runGh) {
+    this.directory = join(data, 'findings');
+    this.gh = gh;
+  }
+
+  async list() {
+    const files = await readdir(this.directory).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const values = await Promise.all(files.filter(file => file.endsWith('.json') && fingerprintPattern.test(file.slice(0, -5)))
+      .map(file => readJson(join(this.directory, file))));
+    return values.filter(Boolean).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(({ fingerprint, title, security, status, createdAt, url }) => ({ fingerprint, title, security, status, createdAt, url }));
+  }
+
+  async show(fingerprint) {
+    if (!fingerprintPattern.test(fingerprint)) throw new Error('Choose a valid finding fingerprint.');
+    const finding = await readJson(join(this.directory, fingerprint + '.json'));
+    if (!finding) throw new Error('Finding not found.');
+    return finding;
+  }
+
+  async create({ title, repro, evidence, security = false }) {
+    title = requiredText(title, 160, 'a title');
+    const steps = requiredText(repro?.steps, 8_000, 'reproduction steps');
+    evidence = requiredText(evidence, 12_000, 'evidence');
+    const mission = repro?.mission;
+    if (!scenarios.some(item => item.id === mission) || typeof security !== 'boolean') {
+      throw new Error('Choose a private Lab mission as the reproduction and classify the finding.');
+    }
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([title.toLowerCase().replace(/\s+/g, ' '), mission, security])).digest('hex');
+    await privateDir(this.directory);
+    const file = join(this.directory, fingerprint + '.json');
+    const existing = await readJson(file);
+    if (existing) return existing;
+    const finding = { fingerprint, title, repro: { mission, steps }, evidence, security,
+      status: security ? 'private' : 'draft', createdAt: new Date().toISOString() };
+    await writeJson(file, finding);
+    return finding;
+  }
+
+  async submit({ fingerprint, confirmed = false }, type) {
+    const finding = await this.show(fingerprint);
+    if (finding.security !== (type === 'private')) {
+      throw new Error(finding.security ? 'Security findings can only be reported privately.' : 'Use the public issue draft for this finding.');
+    }
+    if (finding.url || confirmed !== true) {
+      return { ...finding, ...(finding.url ? {} : { preview: description(finding), needsConfirmation: true }) };
+    }
+
+    let url;
+    if (type === 'private') {
+      const result = JSON.parse(await this.gh(['api', '--hostname', 'github.com', '--method', 'POST',
+        'repos/' + repo + '/security-advisories/reports', '--input', '-'],
+      JSON.stringify({ summary: finding.title, description: description(finding) })));
+      url = githubUrl(result.html_url, type);
+    } else {
+      const issues = JSON.parse(await this.gh(['issue', 'list', '--repo', 'github.com/' + repo, '--state', 'open',
+        '--search', finding.fingerprint + ' in:body', '--json', 'body,url']));
+      const duplicate = issues.find(issue => issue.body?.includes('<!-- msb-lab:' + finding.fingerprint + ' -->'));
+      const link = duplicate?.url ?? (await this.gh(['issue', 'create', '--repo', 'github.com/' + repo,
+        '--title', finding.title, '--body-file', '-'], description(finding))).trim();
+      url = githubUrl(link, type);
+    }
+
+    const filed = { ...finding, url, status: type === 'private' ? 'private' : 'filed' };
+    await writeJson(join(this.directory, fingerprint + '.json'), filed);
+    return filed;
+  }
+}

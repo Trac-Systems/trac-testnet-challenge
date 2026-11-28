@@ -1,0 +1,91 @@
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import MainSettlementBus from 'trac-msb/src/index.js';
+import { createServer } from 'trac-msb/rpc/create_server.js';
+import { bufferToBigInt } from 'trac-msb/src/utils/amountSerialization.js';
+import { assertPrivate, HOST, readerConfig, tnk } from './rails.mjs';
+
+export async function startRpc(node, { allowWrite = () => false } = {}) {
+  const server = createServer(node, node.config);
+  const upstream = server.listeners('request')[0];
+  server.removeListener('request', upstream);
+  server.on('request', (req, res) => {
+    const bulkRead = req.method === 'POST' && req.url.split('?')[0] === '/v1/tx-payloads-bulk';
+    if (req.method === 'GET' || req.method === 'OPTIONS' || bulkRead || allowWrite(req)) {
+      void upstream(req, res);
+      return;
+    }
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'This RPC session allows reads only.' }));
+  });
+  server.requestTimeout = 15_000;
+  server.listen(0, HOST);
+  await once(server, 'listening');
+  return {
+    url: 'http://' + HOST + ':' + server.address().port,
+    async close() {
+      const closed = new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      server.closeAllConnections();
+      await closed;
+    },
+  };
+}
+
+export async function startBetaReader(data) {
+  const directory = await mkdtemp(join(data, 'beta-reader-'));
+  let node;
+  let rpc;
+  try {
+    node = new MainSettlementBus(readerConfig(directory));
+    await node.ready();
+    await node.network.validatorObserverService.stop();
+    rpc = await startRpc(node);
+    return { node, rpc, close: () => closeReader(node, rpc, directory) };
+  } catch (error) {
+    await closeReader(node, rpc, directory).catch(() => {});
+    throw error;
+  }
+}
+
+async function closeReader(node, rpc, directory) {
+  try {
+    await rpc?.close();
+  } finally {
+    try {
+      await node?.close();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+}
+
+export async function nodeStatus(node, mode, rpc) {
+  if (!node) return { network: mode, synced: false, peers: 0, epoch: null };
+  const replication = node.replicationStatus();
+  const signed = node.getConfirmedLength();
+  const unsigned = node.getUnconfirmedLength();
+  return {
+    network: mode, peers: replication.connections, signed, unsigned,
+    synced: replication.connections > 0 && signed > 0 && signed === unsigned &&
+      (!replication.stall || replication.stall.state === 'ok'),
+    epoch: await node.getCurrentEpoch(), rpc: rpc?.url, replication,
+  };
+}
+
+export async function walletStatus(node, address) {
+  const entry = node && address ? await node.getBalance(address) : null;
+  return { address, balance: node && address ? tnk(BigInt(entry?.balance ?? 0)) : null, unit: 'TNK' };
+}
+
+export async function validatorStatus(node, address) {
+  if (!node || !address) return { state: 'none', stake: '0' };
+  const entry = await node.state.getNodeEntry(address);
+  const state = entry?.isIndexer ? 'indexer' : entry?.isWriter ? 'validator' : entry?.isWhitelisted ? 'whitelisted' : 'none';
+  return { state, stake: entry?.stakedBalance ? tnk(bufferToBigInt(entry.stakedBalance)) : '0' };
+}
+
+export async function setValidator(node, join) {
+  assertPrivate(node);
+  await node.requestWriterRole(join);
+}

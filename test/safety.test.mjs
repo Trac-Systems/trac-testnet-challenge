@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Lab } from '../src/lab.mjs';
+import { Missions } from '../src/missions.mjs';
+import { nodeStatus, setValidator, validatorStatus, walletStatus } from '../src/node.mjs';
+import { PrivateNetwork } from '../src/private-network.mjs';
+import { amountInUnits, assertPrivate, BETA_BOOTSTRAP, BETA_CHANNEL, HOST, networkMode, privateConfig,
+  PRIVATE_NETWORK_ID, readerConfig, READER_LIMIT_MS, waitFor } from '../src/rails.mjs';
+import { lockPayload, transfer } from '../src/transactions.mjs';
+import { scratchDirectory } from './helpers.mjs';
+
+const privateIdentity = {
+  bootstrap: Buffer.alloc(32, 8), channel: 'f'.repeat(32), dhtBootstrap: [HOST + ':40000'],
+};
+
+test('network configs pin the public beta reader and require loopback for private signing', () => {
+  assert.throws(() => networkMode('mainnet'), /Mainnet is refused/);
+  const reader = readerConfig('/unused');
+  assert.equal(reader.bootstrap.toString('hex'), BETA_BOOTSTRAP);
+  assert.equal(reader.channel.toString(), BETA_CHANNEL);
+  assert.equal(reader.enableWallet, false);
+  assert.equal(reader.enableRoleRequester, false);
+  assert.equal(READER_LIMIT_MS, 600_000);
+  assert.throws(() => assertPrivate({ config: reader }), /only on a running private/);
+  assert.throws(() => privateConfig('/unused', { ...privateIdentity, dhtBootstrap: ['192.0.2.1:40000'] }, 6000), /loopback/);
+  assert.throws(() => privateConfig('/unused', { ...privateIdentity, dhtBootstrap: [HOST + ':99000'] }, 6000), /loopback/);
+  assert.throws(() => privateConfig('/unused', { ...privateIdentity, bootstrap: Buffer.from(BETA_BOOTSTRAP, 'hex') }, 6000), /fresh bootstrap/);
+  const config = privateConfig('/unused', privateIdentity, 6000);
+  assert.equal(config.networkId, PRIVATE_NETWORK_ID);
+  assert.doesNotThrow(() => assertPrivate({ config }));
+  config.channel[0] ^= 1;
+  assert.throws(() => assertPrivate({ config }), /only on a running private/);
+});
+
+test('reader control refuses every private write entry point', async t => {
+  const lab = new Lab(await scratchDirectory(t), 'testnet');
+  for (const name of ['transfer', 'htlc_lock', 'htlc_claim', 'htlc_refund', 'validator_join',
+    'validator_leave', 'validator_request_whitelist', 'network_up', 'network_down', 'autopilot', 'repro']) {
+    await assert.rejects(lab.call(name), /only on a private Lab network/, name);
+  }
+  await assert.rejects(lab.call('mission_run', { id: 'transfers' }), /only on a private Lab network/);
+  assert.equal((await lab.call('faucet_link')).available, false);
+  const node = { config: readerConfig('/unused'), wallet: { address: 'reader' } };
+  await assert.rejects(setValidator(node, true), /only on a running private/);
+  await assert.rejects(lockPayload(node, {}), /only on a running private/);
+  await assert.rejects(transfer({ peer: () => node }, {}), /only on a running private/);
+});
+
+test('private node count, mission budget, rate limits and cancellation are bounded', async t => {
+  const data = await scratchDirectory(t);
+  const missions = new Missions(data);
+  const primary = {
+    config: privateConfig('/unused', privateIdentity, 6000),
+    getCurrentEpoch: async () => '0',
+    state: { getCurrentEpoch: async () => 0n },
+  };
+  const network = { primary, nodes: [primary], peers: 2, epochInterval: 6000 };
+  assert.throws(() => new PrivateNetwork(data, {}, { peers: 0 }), /between 1 and 8/);
+  assert.throws(() => missions.start(network, { id: 'transfers', tnk: '0.12' }), /budget of at least 0.16/);
+  assert.throws(() => missions.start(network, { id: 'epochs', writesPerSecond: 10 }), /between 1 and 4/);
+  assert.throws(() => missions.start(network, { id: 'epochs', seconds: 286 }), /between 1 and 285/);
+  missions.start(network, { id: 'epochs', tnk: '0.00' });
+  assert.equal(missions.list().find(item => item.id === 'epochs').state, 'running');
+  assert.throws(() => missions.start(network, { id: 'epochs' }), /already running/);
+  assert.deepEqual(await missions.stop(), { stopped: true });
+  const reopened = new Missions(data);
+  await reopened.load();
+  assert.equal(reopened.results[0].state, 'blocked');
+  assert.equal(reopened.results[0].writes, 0);
+});
+
+test('read helpers expose signed balances and validator roles with TNK units', async () => {
+  const stake = Buffer.alloc(16);
+  stake.writeBigUInt64BE(300000000000000000n, 8);
+  const node = {
+    replicationStatus: () => ({ connections: 2, stall: { state: 'ok' } }),
+    getConfirmedLength: () => 1,
+    getUnconfirmedLength: () => 1,
+    getCurrentEpoch: async () => '7',
+    getBalance: async () => ({ balance: '1000000000000000001' }),
+    state: { getNodeEntry: async () => ({ isWriter: true, stakedBalance: stake }) },
+  };
+  assert.equal((await nodeStatus(node, 'testnet')).synced, true);
+  assert.deepEqual(await walletStatus(node, 'address'), { address: 'address', balance: '1.000000000000000001', unit: 'TNK' });
+  assert.deepEqual(await validatorStatus(node, 'address'), { state: 'validator', stake: '0.3' });
+  assert.equal(amountInUnits('0.03'), 30_000_000_000_000_000n);
+  assert.throws(() => amountInUnits('0'), /greater than zero/);
+  await assert.rejects(waitFor('a confirmation', async () => false, { signal: AbortSignal.abort() }), { name: 'AbortError' });
+});
