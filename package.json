@@ -8,6 +8,7 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:integration": "node --test test/private.integration.mjs",
+    "test:performance": "node test/performance.integration.mjs",
     "test:fixed": "node test/run-fixed.mjs",
     "test:testnet": "node --test test/testnet.integration.mjs"
   },

@@ -36,10 +36,11 @@ test('reader control refuses every private write entry point', async t => {
   const lab = new Lab(await scratchDirectory(t), 'testnet');
   for (const name of ['transfer', 'htlc_lock', 'htlc_claim', 'htlc_refund', 'validator_join',
     'validator_leave', 'validator_request_whitelist', 'request_whitelist', 'become_validator', 'unstake',
-    'network_up', 'network_down', 'autopilot', 'repro']) {
+    'network_up', 'network_down', 'autopilot', 'performance_run', 'repro']) {
     await assert.rejects(lab.call(name), /only on a private Lab network/, name);
   }
   await assert.rejects(lab.call('mission_run', { id: 'transfers' }), /only on a private Lab network/);
+  await assert.rejects(lab.call('mission_run', { id: 'performance-load' }), /only on a private Lab network/);
   assert.deepEqual(await lab.call('faucet_link'), { available: true, url: 'https://faucet.trac.network' });
   const node = { config: readerConfig('/unused'), wallet: { address: 'reader' } };
   await assert.rejects(setValidator(node, true), /only on a running private/);

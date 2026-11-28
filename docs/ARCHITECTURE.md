@@ -51,7 +51,8 @@ The interactive console stays available for humans (`lab console`).
 | Epochs | observe epoch proposals/appends; /v1/current-epoch; consensus-config; churn on the private network | monotonic epochs, interval within config, no divergent epoch between nodes |
 | Endpoints | every /v1 route of the tester's node (health, balance, txv, fee, confirmed-length, tx, tx/details, tx-hashes, account, current-epoch, consensus-config, htlc…) | matches openapi (docs/trac_network_http_api.openapi.yaml) and the node's own state |
 | Subnets | deploy bootstrap, submit two subnet transactions via trac-peer beta | every MSB node confirms the registration and transactions, and the signed subnet counter and fee distribution agree |
-| Private network | load ramp, indexer churn, partitions, invalid/duplicate/expired tx floods, fresh-node sync | invariants hold (no double spend, conservation of TNK, same state hash), p95 confirm, no crash/leak |
+| Private network | fresh-node sync, ordinary-validator publication | signed ledger matches across nodes and the requester verifies the publication proof |
+| Performance | transfer and HTLC ramps, validator catch-up, indexer changes, V1 refusals, sustained load | baseline confirmation latency and errors meet the limits, signed state agrees after recovery, and per-node resource growth stays within budget |
 
 Invariants are checked from the node's own state plus a second view (another tester's node or the public RPC), never by
 trusting one source.
@@ -59,6 +60,13 @@ trusting one source.
 The ordinary-validator publication mission uses a disposable private network and a requester that has not replicated
 the validator’s writer manifest. On a reproduced rejection, the Lab saves a draft with the mission command and evidence.
 The default MSB dependency stays on beta.4. The fixed comparison suite loads the PR commit in a disposable Lab copy.
+
+Performance uses a fresh four-node loopback network per check. Run it from a private Lab with
+`lab performance run` or `lab_performance_run`. The default profile fits within five minutes.
+`--long` or `{"long":true}` selects 30-second load steps, a 60-second isolation interval, and ten minutes of
+sustained transfers. Each node runs in its own process for the sustained check so RSS and heap refer to that node.
+`lab_performance_results` returns budgets, results and the first offered rate that crosses a limit.
+The Performance cell shows the latest result for each check and capacity points from the latest ramp.
 
 ### Public beta reader
 
@@ -83,7 +91,8 @@ The pinned MSB OpenAPI lists a public mainnet RPC. The beta reader reports the e
 
 status, wallet (address/balance, never secrets), faucet_link, node_status, validator_status, validator_request_whitelist,
 validator_join, validator_leave, transfer, htlc_lock, htlc_claim, htlc_refund, epochs, endpoints_check, missions_list,
-mission_run, mission_stop, autopilot (focus, load, budget), network_up, network_down, network_status, findings,
+mission_run, mission_stop, autopilot (focus, load, budget), performance_run, performance_results,
+network_up, network_down, network_status, findings,
 finding_show, finding_file (issue), finding_report_private, repro.
 
 ## Panels (generic hub panel types; see trac-hub page/API.md)
