@@ -56,6 +56,15 @@ The interactive console stays available for humans (`lab console`).
 Invariants are checked from the node's own state plus a second view (another tester's node or the public RPC), never by
 trusting one source.
 
+### Public beta reader
+
+The current public beta mode uses a fresh store and MSB's beta discovery configuration. It opens the node without a
+signing wallet or validator role and serves read requests on loopback. The Lab records the first positive signed
+length during replication. `lab_node_status` and the Node tab show peers, current and first confirmed lengths, whether
+the confirmed length advanced, the signed epoch and the confirmed balance of the admin address from the signed ledger.
+The pinned MSB OpenAPI lists a public mainnet RPC. The beta reader reports the external comparison as skipped.
+[MSB OpenAPI](https://github.com/Trac-Systems/main_settlement_bus/blob/5a0d2f08c8617b02a942d560e2f5c3fcfbb586f1/docs/trac_network_http_api.openapi.yaml)
+
 ## Rails (enforced in code, not only in the agent manual)
 
 - Network allow-list: beta testnet and the private network only. Mainnet and the Trac mainnet indexers are refused in the

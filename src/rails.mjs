@@ -5,7 +5,10 @@ import { decimalStringToBigInt, bigIntToDecimalString } from 'trac-msb/src/utils
 export const HOST = '127.0.0.1';
 export const BETA_CHANNEL = '2222trac2network2msb2testnet2222';
 export const BETA_BOOTSTRAP = 'c184f4ad8e9cf5e911f9415b60e7dcfb30aed73ebd8a402ef68e1b154624f5ef';
-export const BETA_DHT = Object.freeze(['node1.hyperdht.org:49737', 'node2.hyperdht.org:49737', 'node3.hyperdht.org:49737']);
+export const BETA_DHT = Object.freeze([
+  '116.202.214.149:10001', '157.180.12.214:10001',
+  'node1.hyperdht.org:49737', 'node2.hyperdht.org:49737', 'node3.hyperdht.org:49737',
+]);
 export const READER_LIMIT_MS = 10 * 60_000;
 export const PRIVATE_NETWORK_ID = 0x4c42;
 const BETA_NETWORK_ID = 919;

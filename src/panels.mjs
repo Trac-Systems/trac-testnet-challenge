@@ -1,3 +1,5 @@
+import { tnk } from './rails.mjs';
+
 const areas = [
   ['transactions', 'Transactions'], ['htlc', 'HTLC'], ['epochs', 'Epochs'],
   ['endpoints', 'Endpoints'], ['subnets', 'Subnets'], ['network', 'Private network'],
@@ -31,11 +33,18 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     value: node.synced ? 'Synced' : online ? 'Syncing' : 'Offline', dot: true, tone: node.synced ? 'ok' : 'warn',
   };
   const nodeItems = [item('Network', node.network), item('Peers', node.peers), item('Epoch', node.epoch), item('MSB', '0.3.0-beta.4')];
+  const readerItems = node.reader ? [
+    item('First confirmed length', node.reader.firstConfirmedLength),
+    item('Confirmed length advanced', node.reader.confirmedLengthAdvanced ? 'Yes' : 'Waiting'),
+    item('Public beta epoch comparison', node.reader.publicEpoch.note),
+    item('Beta admin address', node.reader.balance?.address, { mono: true, short: true, copy: Boolean(node.reader.balance) }),
+    item('Beta admin confirmed balance', node.reader.balance && tnk(BigInt(node.reader.balance.balance)) + ' TNK'),
+  ] : [];
 
   return {
     node: { lead: nodeLead, items: nodeItems, more: { tab: 'node', label: 'Node details' } },
     nodeDetail: { lead: nodeLead, items: [...nodeItems, item('RPC', node.rpc, { mono: true }),
-      item('Confirmed length', node.signed), item('Unconfirmed length', node.unsigned)] },
+      item('Confirmed length', node.signed), item('Unconfirmed length', node.unsigned), ...readerItems] },
     wallet: { lead: { value: wallet.balance ?? '—', unit: 'TNK' },
       items: [item('Address', wallet.address, { mono: true, copy: Boolean(wallet.address), short: true })] },
     validator: { state: validator.state, label: labels[validator.state], facts: [item('Stake', validator.stake + ' TNK')] },

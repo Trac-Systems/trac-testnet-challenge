@@ -1,6 +1,6 @@
 {
   "spec": 1,
-  "id": "msb-lab",
+  "id": "msb-beta-lab",
   "name": "MSB Beta Lab",
   "version": "0.1.0",
   "description": "Run MSB beta checks on a private network and inspect public beta state with a reader.",
@@ -82,6 +82,8 @@
     "network": [
       "localhost",
       "p2p",
+      "116.202.214.149",
+      "157.180.12.214",
       "node1.hyperdht.org",
       "node2.hyperdht.org",
       "node3.hyperdht.org",
@@ -156,6 +158,7 @@
     {
       "type": "form",
       "title": "Autopilot",
+      "wide": true,
       "source": {
         "status": "panels.autopilot"
       }

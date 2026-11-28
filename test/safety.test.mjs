@@ -72,15 +72,27 @@ test('private node count, mission budget, rate limits and cancellation are bound
 test('read helpers expose signed balances and validator roles with TNK units', async () => {
   const stake = Buffer.alloc(16);
   stake.writeBigUInt64BE(300000000000000000n, 8);
+  let length = 1;
   const node = {
     replicationStatus: () => ({ connections: 2, stall: { state: 'ok' } }),
-    getConfirmedLength: () => 1,
-    getUnconfirmedLength: () => 1,
+    getConfirmedLength: () => length,
+    getUnconfirmedLength: () => length,
     getCurrentEpoch: async () => '7',
-    getBalance: async () => ({ balance: '1000000000000000001' }),
-    state: { getNodeEntry: async () => ({ isWriter: true, stakedBalance: stake }) },
+    getBalance: async address => ({ address, balance: '1000000000000000001' }),
+    state: {
+      getAdminEntry: async () => ({ address: 'beta-admin' }),
+      getNodeEntry: async () => ({ isWriter: true, stakedBalance: stake }),
+    },
   };
-  assert.equal((await nodeStatus(node, 'testnet')).synced, true);
+  const first = await nodeStatus(node, 'testnet');
+  assert.equal(first.synced, true);
+  assert.equal(first.reader.confirmedLengthAdvanced, false);
+  length = 2;
+  const advanced = await nodeStatus(node, 'testnet');
+  assert.equal(advanced.reader.firstConfirmedLength, 1);
+  assert.equal(advanced.reader.confirmedLengthAdvanced, true);
+  assert.equal(advanced.reader.publicEpoch.status, 'skipped');
+  assert.deepEqual(advanced.reader.balance, { address: 'beta-admin', balance: '1000000000000000001' });
   assert.deepEqual(await walletStatus(node, 'address'), { address: 'address', balance: '1.000000000000000001', unit: 'TNK' });
   assert.deepEqual(await validatorStatus(node, 'address'), { state: 'validator', stake: '0.3' });
   assert.equal(amountInUnits('0.03'), 30_000_000_000_000_000n);

@@ -6,6 +6,14 @@ import { createServer } from 'trac-msb/rpc/create_server.js';
 import { bufferToBigInt } from 'trac-msb/src/utils/amountSerialization.js';
 import { assertPrivate, HOST, readerConfig, tnk } from './rails.mjs';
 
+const firstConfirmedLengths = new WeakMap();
+const publicEpoch = Object.freeze({ status: 'skipped', note: 'The MSB docs do not list a public beta RPC.' });
+
+function rememberFirstConfirmedLength(node, length) {
+  if (length > 0 && !firstConfirmedLengths.has(node)) firstConfirmedLengths.set(node, length);
+  return firstConfirmedLengths.get(node) ?? null;
+}
+
 export async function startRpc(node, { allowWrite = () => false } = {}) {
   const server = createServer(node, node.config);
   const upstream = server.listeners('request')[0];
@@ -38,7 +46,16 @@ export async function startBetaReader(data) {
   let rpc;
   try {
     node = new MainSettlementBus(readerConfig(directory));
-    await node.ready();
+    const ready = node.ready();
+    const base = node.state.base;
+    // The first signed update can arrive before the control server starts accepting status requests.
+    const observe = () => {
+      if (rememberFirstConfirmedLength(node, base.view?.core?.signedLength) !== null) base.off('update', observe);
+    };
+    base.on('update', observe);
+    node.once('close', () => base.off('update', observe));
+    await ready;
+    observe();
     await node.network.validatorObserverService.stop();
     rpc = await startRpc(node);
     return { node, rpc, close: () => closeReader(node, rpc, directory) };
@@ -65,12 +82,23 @@ export async function nodeStatus(node, mode, rpc) {
   const replication = node.replicationStatus();
   const signed = node.getConfirmedLength();
   const unsigned = node.getUnconfirmedLength();
-  return {
+  const firstConfirmedLength = mode === 'testnet' ? rememberFirstConfirmedLength(node, signed) : null;
+  const status = {
     network: mode, peers: replication.connections, signed, unsigned,
     synced: replication.connections > 0 && signed > 0 && signed === unsigned &&
       (!replication.stall || replication.stall.state === 'ok'),
     epoch: await node.getCurrentEpoch(), rpc: rpc?.url, replication,
   };
+  if (mode === 'testnet') {
+    const admin = await node.state.getAdminEntry();
+    status.reader = {
+      firstConfirmedLength,
+      confirmedLengthAdvanced: firstConfirmedLength !== null && signed > firstConfirmedLength,
+      balance: admin?.address ? await node.getBalance(admin.address) ?? null : null,
+      publicEpoch,
+    };
+  }
+  return status;
 }
 
 export async function walletStatus(node, address) {
