@@ -7,7 +7,9 @@ const string = { type: 'string' };
 const integer = { type: 'integer' };
 const hash = { type: 'string', pattern: '^[a-fA-F0-9]{64}$' };
 const boolean = { type: 'boolean' };
-const missionOptions = { seconds: integer, minutes: { type: 'number' }, tnk: string, writesPerSecond: integer };
+const performanceOptions = { long: boolean, p95Ms: integer, errorPercent: { type: 'number' } };
+const timeOptions = { seconds: integer, minutes: { type: 'number' }, tnk: string };
+const missionOptions = { ...timeOptions, writesPerSecond: integer, ...performanceOptions };
 const notices = { read: { readOnlyHint: true }, local: { openWorldHint: false } };
 const specs = [
   ['status', 'Read the Lab status.', {}, [], 'read'],
@@ -33,7 +35,10 @@ const specs = [
   ['missions_list', 'List private missions and their most recent results.', {}, [], 'read'],
   ['mission_run', 'Start one bounded private mission.', { id: string, ...missionOptions }, ['id'], 'local'],
   ['mission_stop', 'Stop the active private mission.', {}, [], 'local'],
-  ['autopilot', 'Run a bounded set of functional checks on the private network.', { focus: string, ...missionOptions }, [], 'local'],
+  ['autopilot', 'Run a bounded set of checks on the private network.', { focus: string, ...missionOptions }, [], 'local'],
+  ['performance_run', 'Start the five checks on disposable private networks. Set long for the full load and ten-minute run.',
+    { ...timeOptions, ...performanceOptions }, [], 'local'],
+  ['performance_results', 'Read private Performance results and capacity points.', { run: string }, [], 'read'],
   ['network_up', 'Start a fresh private network with an admin and the requested number of funded peers.', { peers: integer }, [], 'local'],
   ['network_down', 'Shut down the private network and discard its temporary ledger.', {}, [], 'local'],
   ['network_status', 'Read the private network status.', {}, [], 'read'],

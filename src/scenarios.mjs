@@ -11,6 +11,7 @@ import { epochMissions } from './epoch-missions.mjs';
 import { htlcMissions } from './htlc-missions.mjs';
 import { amount, balance, checkBurn, fee, principal, rpcSuccess, snapshot } from './mission-checks.mjs';
 import { networkMissions } from './network-missions.mjs';
+import { performanceMissions } from './performance-missions.mjs';
 import { assertPrivate, tnk } from './rails.mjs';
 import { resultCodeMission } from './result-code-mission.mjs';
 import { subnetMission } from './subnet-mission.mjs';
@@ -89,4 +90,5 @@ export const scenarios = [
     passRule: 'Loopback RPC responses match the OpenAPI schema and the node’s signed state.', run: endpoints },
   subnetMission,
   ...networkMissions,
+  ...performanceMissions,
 ];

@@ -17,7 +17,8 @@ const usage = `MSB Beta Lab
   lab wallet create | import PATH | show
   lab network up [PEER_COUNT] | down | status
   lab validator status | request-whitelist | join [PEER] | leave [PEER]
-  lab mission list | run ID [JSON_OPTIONS] | stop | autopilot [JSON_OPTIONS]
+  lab mission list | run ID [JSON_OPTIONS] [--long] | stop | autopilot [JSON_OPTIONS] [--long]
+  lab performance run [JSON_OPTIONS] [--long] | results [RUN_ID]
   lab findings list | create JSON | show FINGERPRINT | repro FINGERPRINT
   lab findings file FINGERPRINT [--confirm] | report-private FINGERPRINT [--confirm]
   lab transfer TO AMOUNT
@@ -33,7 +34,7 @@ function parseOptions(input) {
       const value = input[++i];
       if (!value || value.startsWith('--')) throw new Error('Enter a value after ' + arg + '.');
       options[arg.slice(2)] = value;
-    } else if (['--foreground', '--json', '--confirm'].includes(arg)) {
+    } else if (['--foreground', '--json', '--confirm', '--long'].includes(arg)) {
       options[arg.slice(2)] = true;
     } else {
       positional.push(arg);
@@ -167,9 +168,13 @@ async function command(input) {
   }
   if (group === 'mission') {
     if (action === 'list') return call('missions_list');
-    if (action === 'run') return call('mission_run', { ...json(more), id: arg });
+    if (action === 'run') return call('mission_run', { ...json(more), ...(options.long && { long: true }), id: arg });
     if (action === 'stop') return call('mission_stop');
-    if (action === 'autopilot') return call('autopilot', json(arg));
+    if (action === 'autopilot') return call('autopilot', { ...json(arg), ...(options.long && { long: true }) });
+  }
+  if (group === 'performance') {
+    if (action === 'run') return call('performance_run', { ...json(arg), ...(options.long && { long: true }) });
+    if (action === 'results') return call('performance_results', { run: arg });
   }
   if (group === 'findings') {
     if (action === 'list') return call('findings');

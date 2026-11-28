@@ -102,6 +102,7 @@
       "htlc_claim",
       "htlc_refund",
       "mission_run",
+      "performance_run",
       "autopilot",
       "repro"
     ],
