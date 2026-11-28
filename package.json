@@ -14,5 +14,8 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "trac-msb": "https://codeload.github.com/Trac-Systems/main_settlement_bus/tar.gz/5a0d2f08c8617b02a942d560e2f5c3fcfbb586f1",
     "trac-wallet": "2.1.2"
+  },
+  "optionalDependencies": {
+    "trac-peer": "file:../trac-peer-wt-beta"
   }
 }
