@@ -1,0 +1,202 @@
+import { access } from 'node:fs/promises';
+import { join } from 'node:path';
+import { checkEndpoints } from './endpoints.mjs';
+import { Findings } from './findings.mjs';
+import { Missions } from './missions.mjs';
+import { nodeStatus, startBetaReader, validatorStatus, walletStatus } from './node.mjs';
+import { panels } from './panels.mjs';
+import { PrivateNetwork } from './private-network.mjs';
+import { networkMode } from './rails.mjs';
+import { readJson, writeJson } from './storage.mjs';
+import { htlc, transfer } from './transactions.mjs';
+import { WalletStore } from './wallet.mjs';
+
+export class Lab {
+  #tail = Promise.resolve();
+  #closing = false;
+
+  constructor(data, mode, { gh, log = () => {} } = {}) {
+    this.data = data;
+    this.mode = networkMode(mode);
+    this.log = log;
+    this.startedAt = new Date().toISOString();
+    this.walletStore = new WalletStore(data);
+    this.missions = new Missions(data);
+    this.findings = new Findings(data, gh);
+    this.whitelistQueue = join(data, 'whitelist-requests.json');
+    this.network = null;
+    this.reader = null;
+  }
+
+  get localNode() { return this.network?.primary ?? this.reader?.node; }
+
+  get rpc() { return this.network?.rpc ?? this.reader?.rpc; }
+
+  async start() {
+    await this.missions.load();
+    const exists = await access(this.walletStore.path).then(() => true, error => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    });
+    if (exists) this.address = (await this.walletStore.load()).address;
+    if (this.mode === 'testnet') this.reader = await startBetaReader(this.data);
+  }
+
+  async status() {
+    const [node, wallet, validator, findings] = await Promise.all([
+      nodeStatus(this.localNode, this.mode, this.rpc), walletStatus(this.localNode, this.address),
+      this.#validator(), this.findings.list(),
+    ]);
+    const privateNetwork = this.#networkStatus();
+    const active = this.missions.status();
+    const missionList = this.missions.list();
+    return { running: !this.#closing, startedAt: this.startedAt, mode: this.mode, msb: '0.3.0-beta.4',
+      ...node, wallet, validator, privateNetwork, active,
+      panels: panels({ node, wallet, validator, privateNetwork, missions: missionList, results: this.missions.results, findings, active }),
+    };
+  }
+
+  async #validator() {
+    const state = await validatorStatus(this.localNode, this.address);
+    if (state.state === 'none' && this.address && this.mode === 'private') {
+      const queue = await readJson(this.whitelistQueue, []);
+      if (queue.some(item => item.address === this.address)) return { ...state, state: 'requested' };
+    }
+    return state;
+  }
+
+  #networkStatus() {
+    return { running: Boolean(this.network), nodes: this.network?.nodes.length ?? 0,
+      ...(this.network && { peers: this.network.peers, rpc: this.network.rpc.url }) };
+  }
+
+  #private(requireNetwork = true) {
+    if (this.mode !== 'private') throw new Error('This operation is available only on a private Lab network.');
+    if (requireNetwork && !this.network) throw new Error('Start the private network first.');
+    return this.network;
+  }
+
+  #exclusive(work) {
+    const next = this.#tail.then(work);
+    this.#tail = next.catch(() => {});
+    return next;
+  }
+
+  #mutate(work) {
+    return this.#exclusive(() => {
+      if (this.#closing) throw new Error('The Lab is stopping.');
+      if (this.missions.active) throw new Error('Wait for the running mission to finish.');
+      return work();
+    });
+  }
+
+  async #up(args) {
+    this.#private(false);
+    if (this.network) return this.#networkStatus();
+    const wallet = await this.walletStore.load();
+    const network = new PrivateNetwork(this.data, wallet, { peers: args.peers });
+    await network.open();
+    this.address = wallet.address;
+    this.network = network;
+    this.missions.artifacts = {};
+    this.log('Private network started with ' + network.nodes.length + ' nodes.');
+    return this.#networkStatus();
+  }
+
+  async #down() {
+    const network = this.#private(false);
+    await this.missions.stop();
+    this.network = null;
+    if (network) {
+      await network.close();
+      this.log('Private network stopped.');
+    }
+    return this.#networkStatus();
+  }
+
+  async #requestWhitelist() {
+    this.#private(false);
+    if (!this.address) throw new Error('Create or import a Lab wallet first.');
+    const queue = await readJson(this.whitelistQueue, []);
+    const existing = queue.find(item => item.address === this.address);
+    if (existing) return existing;
+    const request = { address: this.address, requestedAt: new Date().toISOString(), network: 'private' };
+    await writeJson(this.whitelistQueue, [...queue, request]);
+    return request;
+  }
+
+  async #changeValidator(args, joinRole) {
+    const network = this.#private();
+    const peer = network.peer(args.peer);
+    await network.changeValidator(peer, joinRole);
+    return validatorStatus(peer, peer.wallet.address);
+  }
+
+  async call(name, args = {}) {
+    if (this.#closing) throw new Error('The Lab is stopping.');
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
+    switch (name) {
+      case 'status': return this.status();
+      case 'wallet': return walletStatus(this.localNode, this.address);
+      case 'wallet_create':
+      case 'wallet_import':
+        return this.#mutate(async () => {
+          const result = name === 'wallet_create' ? await this.walletStore.create() : await this.walletStore.import(args.file);
+          this.address = result.address;
+          return result;
+        });
+      case 'faucet_link':
+        return { available: false, message: 'The public beta session is a reader. The private admin funds Lab wallets.' };
+      case 'node_status': return nodeStatus(this.localNode, this.mode, this.rpc);
+      case 'epochs':
+        if (!this.localNode) throw new Error('Start a Lab node first.');
+        return { epoch: await this.localNode.getCurrentEpoch(), consensus: await this.localNode.getConsensusConfig() };
+      case 'endpoints_check':
+        if (!this.localNode) throw new Error('Start a Lab node first.');
+        return checkEndpoints(this.localNode, this.rpc, { ...this.missions.artifacts, address: this.address });
+      case 'validator_status': return this.#validator();
+      case 'validator_request_whitelist': return this.#mutate(() => this.#requestWhitelist());
+      case 'validator_join': return this.#mutate(() => this.#changeValidator(args, true));
+      case 'validator_leave': return this.#mutate(() => this.#changeValidator(args, false));
+      case 'transfer': return this.#mutate(() => transfer(this.#private(), args));
+      case 'htlc_lock':
+      case 'htlc_claim':
+      case 'htlc_refund': return this.#mutate(() => htlc(this.#private(), name.slice(5), args));
+      case 'network_up': return this.#mutate(() => this.#up(args));
+      case 'network_status': return this.#networkStatus();
+      case 'network_down': return this.#exclusive(() => this.#down());
+      case 'missions_list': return { missions: this.missions.list(), results: this.missions.results };
+      case 'mission_run':
+        return this.#mutate(() => {
+          if (typeof args.id !== 'string') throw new Error('Choose a listed mission.');
+          return this.missions.start(this.#private(), args);
+        });
+      case 'autopilot': return this.#mutate(() => this.missions.start(this.#private(), { ...args, id: undefined }));
+      case 'mission_stop': return this.missions.stop();
+      case 'findings': return { items: await this.findings.list() };
+      case 'finding_create': return this.#exclusive(() => this.findings.create(args));
+      case 'finding_show': return this.findings.show(args.fingerprint);
+      case 'finding_file': return this.#exclusive(() => this.findings.submit(args, 'issue'));
+      case 'finding_report_private': return this.#exclusive(() => this.findings.submit(args, 'private'));
+      case 'repro':
+        return this.#mutate(async () => {
+          const network = this.#private();
+          const finding = await this.findings.show(args.fingerprint);
+          return this.missions.start(network, { id: finding.repro.mission });
+        });
+      default: throw new Error('Unknown Lab tool.');
+    }
+  }
+
+  async close() {
+    this.#closing = true;
+    await this.#exclusive(async () => {
+      try {
+        if (this.mode === 'private') await this.#down();
+        else await this.reader?.close();
+      } finally {
+        this.reader = null;
+      }
+    });
+  }
+}

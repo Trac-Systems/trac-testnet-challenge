@@ -1,0 +1,88 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { createConfig, ENV } from 'trac-msb/src/config/env.js';
+import { decimalStringToBigInt, bigIntToDecimalString } from 'trac-msb/src/utils/amountSerialization.js';
+
+export const HOST = '127.0.0.1';
+export const BETA_CHANNEL = '2222trac2network2msb2testnet2222';
+export const BETA_BOOTSTRAP = 'c184f4ad8e9cf5e911f9415b60e7dcfb30aed73ebd8a402ef68e1b154624f5ef';
+export const BETA_DHT = Object.freeze(['node1.hyperdht.org:49737', 'node2.hyperdht.org:49737', 'node3.hyperdht.org:49737']);
+export const READER_LIMIT_MS = 10 * 60_000;
+export const PRIVATE_NETWORK_ID = 0x4c42;
+const BETA_NETWORK_ID = 919;
+const MAINNET_BOOTSTRAP = 'acbc3a4344d3a804101d40e53db1dda82b767646425af73599d4cd6577d69685';
+const options = {
+  host: HOST, enableInteractiveMode: false, enableRoleRequester: false,
+  enableTxApplyLogs: false, enableErrorApplyLogs: false, enableLogTimestamp: false,
+};
+const privateNetworks = new WeakMap();
+
+export function networkMode(mode = 'private') {
+  if (mode !== 'private' && mode !== 'testnet') throw new Error('Choose private or testnet. Mainnet is refused.');
+  return mode;
+}
+
+export function readerConfig(storesDirectory) {
+  const config = createConfig(ENV.TESTNET1, {
+    ...options, storesDirectory, bootstrap: BETA_BOOTSTRAP, channel: BETA_CHANNEL,
+    dhtBootstrap: BETA_DHT, enableWallet: false,
+  });
+  if (config.networkId !== BETA_NETWORK_ID || config.enableWallet || config.enableRoleRequester ||
+      config.bootstrap.toString('hex') !== BETA_BOOTSTRAP || config.channel.toString() !== BETA_CHANNEL) {
+    throw new Error('Unexpected beta reader configuration.');
+  }
+  return config;
+}
+
+export function privateConfig(storesDirectory, { bootstrap, channel, dhtBootstrap }, epochInterval) {
+  const anchor = Buffer.from(bootstrap).toString('hex');
+  if (!/^[a-f0-9]{64}$/.test(anchor) || anchor === BETA_BOOTSTRAP ||
+      anchor === MAINNET_BOOTSTRAP || !/^[a-f0-9]{32}$/.test(channel) ||
+      !dhtBootstrap?.length || !dhtBootstrap.every(host => /^127\.0\.0\.1:[1-9]\d{0,4}$/.test(host) && Number(host.split(':')[1]) <= 65535)) {
+    throw new Error('Private MSB requires a fresh bootstrap, private channel and loopback discovery.');
+  }
+  const config = createConfig(ENV.DEVELOPMENT, {
+    ...options, storesDirectory, bootstrap, channel, dhtBootstrap: Object.freeze([...dhtBootstrap]),
+    validatorHealthCheckInterval: 60_000,
+  });
+  // Upstream development defaults share the mainnet signing ID. Give Lab networks their own.
+  const beta = createConfig(ENV.TESTNET1);
+  const values = { networkId: PRIVATE_NETWORK_ID, epochInterval };
+  for (const key of ['addressLength', 'addressPrefix', 'addressPrefixLength', 'bech32mHrpLength', 'derivationPath']) {
+    values[key] = beta[key];
+  }
+  for (const [key, value] of Object.entries(values)) Object.defineProperty(config, key, { value });
+  privateNetworks.set(config, { anchor, channel });
+  return config;
+}
+
+export function assertPrivate(node) {
+  const config = node?.config;
+  const proof = privateNetworks.get(config);
+  if (!proof || config.networkId !== PRIVATE_NETWORK_ID ||
+      config.bootstrap.toString('hex') !== proof.anchor || config.channel.toString() !== proof.channel ||
+      config.host !== HOST || config.enableRoleRequester) {
+    throw new Error('This operation is available only on a running private Lab network.');
+  }
+}
+
+export function amountInUnits(amount) {
+  if (typeof amount !== 'string' || !/^\d{1,39}(\.\d{1,18})?$/.test(amount)) {
+    throw new Error('Enter a TNK amount with up to 18 decimal places.');
+  }
+  const units = decimalStringToBigInt(amount);
+  if (units <= 0n) throw new Error('The TNK amount must be greater than zero.');
+  return units;
+}
+
+export const tnk = bigIntToDecimalString;
+
+export async function waitFor(label, check, { timeout = 20_000, signal } = {}) {
+  const deadline = performance.now() + timeout;
+  do {
+    signal?.throwIfAborted();
+    const result = await check();
+    if (result) return result;
+    await delay(100, undefined, { signal });
+  } while (performance.now() < deadline);
+  throw new Error('Timed out waiting for ' + label + '.');
+}
