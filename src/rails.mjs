@@ -36,7 +36,7 @@ export function readerConfig(storesDirectory) {
   return config;
 }
 
-export function privateConfig(storesDirectory, { bootstrap, channel, dhtBootstrap }, epochInterval) {
+export function privateConfig(storesDirectory, { bootstrap, channel, dhtBootstrap }, epochInterval, { enableWallet = true } = {}) {
   const anchor = Buffer.from(bootstrap).toString('hex');
   if (!/^[a-f0-9]{64}$/.test(anchor) || anchor === BETA_BOOTSTRAP ||
       anchor === MAINNET_BOOTSTRAP || !/^[a-f0-9]{32}$/.test(channel) ||
@@ -45,11 +45,12 @@ export function privateConfig(storesDirectory, { bootstrap, channel, dhtBootstra
   }
   const config = createConfig(ENV.DEVELOPMENT, {
     ...options, storesDirectory, bootstrap, channel, dhtBootstrap: Object.freeze([...dhtBootstrap]),
-    validatorHealthCheckInterval: 60_000,
+    validatorHealthCheckInterval: 60_000, enableWallet,
   });
   // Upstream development defaults share the mainnet signing ID. Give Lab networks their own.
   const beta = createConfig(ENV.TESTNET1);
-  const values = { networkId: PRIVATE_NETWORK_ID, epochInterval };
+  const values = { networkId: PRIVATE_NETWORK_ID, epochInterval, epochBackoffDelay: 500,
+    epochRemoteProposalTimeout: 2_000, epochSignatureTimeout: 4_000, indexerPendingRequestTimeout: 3_000 };
   for (const key of ['addressLength', 'addressPrefix', 'addressPrefixLength', 'bech32mHrpLength', 'derivationPath']) {
     values[key] = beta[key];
   }

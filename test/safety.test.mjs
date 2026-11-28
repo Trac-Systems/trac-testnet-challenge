@@ -35,11 +35,12 @@ test('network configs pin the public beta reader and require loopback for privat
 test('reader control refuses every private write entry point', async t => {
   const lab = new Lab(await scratchDirectory(t), 'testnet');
   for (const name of ['transfer', 'htlc_lock', 'htlc_claim', 'htlc_refund', 'validator_join',
-    'validator_leave', 'validator_request_whitelist', 'network_up', 'network_down', 'autopilot', 'repro']) {
+    'validator_leave', 'validator_request_whitelist', 'request_whitelist', 'become_validator', 'unstake',
+    'network_up', 'network_down', 'autopilot', 'repro']) {
     await assert.rejects(lab.call(name), /only on a private Lab network/, name);
   }
   await assert.rejects(lab.call('mission_run', { id: 'transfers' }), /only on a private Lab network/);
-  assert.equal((await lab.call('faucet_link')).available, false);
+  assert.deepEqual(await lab.call('faucet_link'), { available: true, url: 'https://faucet.trac.network' });
   const node = { config: readerConfig('/unused'), wallet: { address: 'reader' } };
   await assert.rejects(setValidator(node, true), /only on a running private/);
   await assert.rejects(lockPayload(node, {}), /only on a running private/);
@@ -54,11 +55,12 @@ test('private node count, mission budget, rate limits and cancellation are bound
     getCurrentEpoch: async () => '0',
     state: { getCurrentEpoch: async () => 0n },
   };
-  const network = { primary, nodes: [primary], peers: 2, epochInterval: 6000 };
+  const network = { admin: primary, primary, nodes: [primary], peers: 2, epochInterval: 6000 };
   assert.throws(() => new PrivateNetwork(data, {}, { peers: 0 }), /between 1 and 8/);
   assert.throws(() => missions.start(network, { id: 'transfers', tnk: '0.12' }), /budget of at least 0.16/);
   assert.throws(() => missions.start(network, { id: 'epochs', writesPerSecond: 10 }), /between 1 and 4/);
-  assert.throws(() => missions.start(network, { id: 'epochs', seconds: 286 }), /between 1 and 285/);
+  assert.throws(() => missions.start(network, { id: 'epochs', seconds: 301 }), /between 1 and 300/);
+  assert.throws(() => missions.start(network, { id: 'epochs', seconds: 60, minutes: 1 }), /minutes or seconds/);
   missions.start(network, { id: 'epochs', tnk: '0.00' });
   assert.equal(missions.list().find(item => item.id === 'epochs').state, 'running');
   assert.throws(() => missions.start(network, { id: 'epochs' }), /already running/);

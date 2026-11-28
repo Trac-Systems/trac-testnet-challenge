@@ -19,12 +19,13 @@ const createDht = fromMsb('hyperdht/testnet.js');
 export class PrivateNetwork {
   #rpcToken = randomBytes(32).toString('base64url');
 
-  constructor(data, wallet, { peers = 4, epochInterval = 6_000 } = {}) {
+  constructor(data, wallet, { peers = 4, epochInterval = 6_000, warmWriters = true } = {}) {
     if (!Number.isInteger(peers) || peers < 1 || peers > 8) throw new Error('Choose between 1 and 8 private peers.');
     this.data = data;
     this.wallet = wallet;
     this.peers = peers;
     this.epochInterval = epochInterval;
+    this.warmWriters = warmWriters;
     this.nodes = [];
   }
 
@@ -50,7 +51,7 @@ export class PrivateNetwork {
       } finally {
         await store.close();
       }
-      const identity = {
+      this.identity = {
         bootstrap,
         channel: randomBytes(16).toString('hex'),
         dhtBootstrap: this.dht.bootstrap.map(({ host, port }) => host + ':' + port),
@@ -58,7 +59,7 @@ export class PrivateNetwork {
       for (let i = 0; i <= this.peers; i++) {
         const wallet = i === 1 ? this.wallet : await generateWallet();
         const directory = i === 0 ? adminDirectory : join(this.directory, 'peer-' + i);
-        const node = new MainSettlementBus(privateConfig(directory, identity, this.epochInterval), wallet);
+        const node = new MainSettlementBus(privateConfig(directory, this.identity, this.epochInterval), wallet);
         this.nodes.push(node);
         await node.ready();
         await node.network.swarm.listen();
@@ -77,7 +78,8 @@ export class PrivateNetwork {
       }
 
       // Keep one ordinary peer as a reader for an independent view and for the join/leave flow.
-      for (const peer of this.nodes.slice(2)) await this.changeValidator(peer, true);
+      for (const peer of this.nodes.slice(2)) await this.changeValidator(peer, true, this.admin);
+      if (this.warmWriters) await this.syncWriterManifests();
 
       await this.admin.handleEpochGenesisInitialization({
         schemaVersion: 1, configData: { difficulty: 100, discriminantBitSize: 1024 },
@@ -114,6 +116,22 @@ export class PrivateNetwork {
     return { status: response.status, body: await response.json() };
   }
 
+  async openReader(directory, onEmpty) {
+    assertPrivate(this.primary);
+    const node = new MainSettlementBus(privateConfig(directory, this.identity, this.epochInterval, { enableWallet: false }));
+    try {
+      const ready = node.ready();
+      onEmpty?.(node.state.base.view?.core?.signedLength ?? 0);
+      await ready;
+      await node.network.validatorObserverService.stop();
+      await node.network.swarm.listen();
+      return node;
+    } catch (error) {
+      await node.close().catch(() => {});
+      throw error;
+    }
+  }
+
   async confirmed(hash, options) {
     await this.sync('transaction confirmation on every private node',
       async node => Boolean(await node.getConfirmedTxInfo(hash)), options);
@@ -129,14 +147,43 @@ export class PrivateNetwork {
     await this.sync('private whitelist confirmation', node => node.state.isAddressWhitelisted(address));
   }
 
-  async changeValidator(peer, join) {
+  async withValidator(peer, validator, work, signal) {
+    assertPrivate(peer);
+    assertPrivate(validator);
+    const manager = peer.network.validatorConnectionManager;
+    const key = validator.wallet.publicKey.toString('hex');
+    await waitFor('the selected private validator', () => manager.connected(key), { signal });
+    const connectedPeers = manager.connectedPeers.bind(manager);
+    manager.connectedPeers = () => connectedPeers().filter(publicKey => publicKey === key);
+    try {
+      return await work();
+    } finally {
+      delete manager.connectedPeers;
+    }
+  }
+
+  async changeValidator(peer, join, validator) {
     assertPrivate(peer);
     await waitFor('a private validator connection', () =>
       peer.network.validatorConnectionManager.connectionCount() > 0);
-    await setValidator(peer, join);
+    if (validator) await this.withValidator(peer, validator, () => setValidator(peer, join));
+    else await setValidator(peer, join);
     await this.sync('the private validator role', async node =>
       Boolean((await node.state.getNodeEntry(peer.wallet.address))?.isWriter) === join);
     await waitFor('the local validator role', () => peer.state.isWritable() === join);
+  }
+
+  async syncWriterManifests() {
+    const writers = this.nodes.slice(2);
+    for (const writer of writers) await writer.state.base.append(null);
+    const cores = this.nodes.flatMap(node => writers.filter(writer => writer !== node).map(writer =>
+      node.state.base.store.get({ key: writer.state.writingKey, active: false })));
+    try {
+      await Promise.all(cores.map(core => core.ready()));
+      await waitFor('private writer manifests to replicate', () => cores.every(core => core.manifest));
+    } finally {
+      await Promise.all(cores.map(core => core.close()));
+    }
   }
 
   async #appendAdmin(build) {
