@@ -48,15 +48,40 @@ test('MCP exposes Lab tools with schemas and keeps submission confirmation out o
 });
 
 test('checks and form panels use Hub API data shapes', () => {
-  const node = { network: 'private', peers: 4, synced: true, epoch: '3', rpc: 'http://127.0.0.1:6123' };
+  const node = { network: 'private', peers: 4, synced: true, epoch: '3', signed: 18, rpc: 'http://127.0.0.1:6123' };
   const mission = { area: 'transactions', id: 'transfers', label: 'Transfer', state: 'pass' };
   const value = panels({ node, wallet: { balance: '20', address: 'test-address' }, validator: { state: 'whitelisted', stake: '0' },
-    privateNetwork: { running: true, nodes: 4 }, missions: [mission], findings: [], results: [] });
+    privateNetwork: { running: true, nodes: 4 }, missions: [mission], findings: [], results: [], autopilotBudget: '0.42' });
   assert.equal(value.node.lead.value, 'Synced');
   assert.equal(value.validator.label, 'Whitelisted');
   assert.equal(value.checks.items.find(item => item.id === 'transactions').state, 'pass');
-  assert.equal(value.checks.items.find(item => item.id === 'subnets').state, 'blocked');
+  assert.deepEqual(value.checks.items.find(item => item.id === 'subnets'),
+    { id: 'subnets', label: 'Subnets', state: 'idle', tab: 'missions', passed: 0, total: 0 });
+  assert.equal(value.node.items.find(item => item.label === 'Confirmed length').value, 18);
+  assert.equal(value.wallet.link, undefined);
+  assert.equal(value.validator.action.tool, 'lab_become_validator');
+  assert.equal(value.validator.action.money.value, '0.33');
+  assert.ok(value.autopilot.fields[0].options.includes('Private network'));
+  assert.equal(value.autopilot.fields[1].name, 'minutes');
   assert.equal(value.autopilot.submit.to, 'inbox');
+});
+
+test('validator actions match each role and public beta stays read-only', () => {
+  const input = { node: { network: 'private' }, wallet: { address: 'wallet', balance: '0.32' },
+    privateNetwork: {}, missions: [], findings: [], results: [] };
+  const display = (state, network = 'private') =>
+    panels({ ...input, node: { network }, validator: { state, stake: '0' } });
+  assert.equal(display('none').validator.action.tool, 'lab_request_whitelist');
+  assert.equal(display('requested').validator.action.tool, 'lab_check_whitelist');
+  assert.equal(display('whitelisted').validator.action.disabled, 'You need at least 0.33 TNK.');
+  const justShort = panels({ ...input, wallet: { address: 'wallet', balance: '0.329999999999999999' },
+    validator: { state: 'whitelisted', stake: '0' } });
+  assert.equal(justShort.validator.action.disabled, 'You need at least 0.33 TNK.');
+  assert.equal(display('validator').validator.action.tool, 'lab_unstake');
+  assert.equal(display('indexer').validator.action, undefined);
+  const reader = display('none', 'testnet');
+  assert.equal(reader.wallet.link.href, 'https://faucet.trac.network');
+  assert.match(reader.validator.action.disabled, /read-only/);
 });
 
 test('endpoint checks refuse public URLs and report mismatches through the injected transport', async () => {

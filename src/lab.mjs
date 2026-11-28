@@ -2,7 +2,8 @@ import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkEndpoints } from './endpoints.mjs';
 import { Findings } from './findings.mjs';
-import { Missions } from './missions.mjs';
+import { autopilotBudget, Missions } from './missions.mjs';
+import { testnetFaucet } from './mission-options.mjs';
 import { nodeStatus, startBetaReader, validatorStatus, walletStatus } from './node.mjs';
 import { panels } from './panels.mjs';
 import { PrivateNetwork } from './private-network.mjs';
@@ -21,8 +22,8 @@ export class Lab {
     this.log = log;
     this.startedAt = new Date().toISOString();
     this.walletStore = new WalletStore(data);
-    this.missions = new Missions(data);
     this.findings = new Findings(data, gh);
+    this.missions = new Missions(data, this.findings);
     this.whitelistQueue = join(data, 'whitelist-requests.json');
     this.network = null;
     this.reader = null;
@@ -52,7 +53,8 @@ export class Lab {
     const missionList = this.missions.list();
     return { running: !this.#closing, startedAt: this.startedAt, mode: this.mode, msb: '0.3.0-beta.4',
       ...node, wallet, validator, privateNetwork, active,
-      panels: panels({ node, wallet, validator, privateNetwork, missions: missionList, results: this.missions.results, findings, active }),
+      panels: panels({ node, wallet, validator, privateNetwork, missions: missionList, results: this.missions.results,
+        findings, active, autopilotBudget }),
     };
   }
 
@@ -146,7 +148,8 @@ export class Lab {
           return result;
         });
       case 'faucet_link':
-        return { available: false, message: 'The public beta session is a reader. The private admin funds Lab wallets.' };
+        return this.mode === 'testnet' ? { available: true, url: testnetFaucet }
+          : { available: false, message: 'The private admin funds Lab wallets.' };
       case 'node_status': return nodeStatus(this.localNode, this.mode, this.rpc);
       case 'epochs':
         if (!this.localNode) throw new Error('Start a Lab node first.');
@@ -155,8 +158,12 @@ export class Lab {
         if (!this.localNode) throw new Error('Start a Lab node first.');
         return checkEndpoints(this.localNode, this.rpc, { ...this.missions.artifacts, address: this.address });
       case 'validator_status': return this.#validator();
+      case 'check_whitelist': return this.#validator();
+      case 'request_whitelist':
       case 'validator_request_whitelist': return this.#mutate(() => this.#requestWhitelist());
+      case 'become_validator':
       case 'validator_join': return this.#mutate(() => this.#changeValidator(args, true));
+      case 'unstake':
       case 'validator_leave': return this.#mutate(() => this.#changeValidator(args, false));
       case 'transfer': return this.#mutate(() => transfer(this.#private(), args));
       case 'htlc_lock':

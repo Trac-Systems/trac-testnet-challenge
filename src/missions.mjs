@@ -4,13 +4,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { amountInUnits, assertPrivate, tnk } from './rails.mjs';
 import { readJson, writeJson } from './storage.mjs';
 import { scenarios } from './scenarios.mjs';
+import { maxMissionSeconds, missionFocus } from './mission-options.mjs';
 
-const validAreas = ['all', ...new Set(scenarios.map(item => item.area))];
+const focusIds = new Map(missionFocus.flatMap(([id, label]) => [[id, id], [label, id]]));
 const coveredUnits = value => amountInUnits(value, { allowZero: true });
+const totalBudget = selected => selected.reduce((sum, entry) => sum + coveredUnits(entry.tnk), 0n);
+export const autopilotBudget = tnk(totalBudget(scenarios));
 
 export class Missions {
-  constructor(data) {
+  constructor(data, findings) {
     this.file = join(data, 'missions.json');
+    this.findings = findings;
     this.results = [];
     this.artifacts = {};
     this.active = null;
@@ -21,30 +25,38 @@ export class Missions {
   }
 
   list() {
-    return scenarios.map(({ run, ...scenario }) => ({
+    return scenarios.map(({ run, finding, ...scenario }) => ({
       ...scenario, state: this.active?.mission === scenario.id ? 'running' :
         this.results.find(result => result.mission === scenario.id)?.state ?? 'idle',
       lastRun: this.results.find(result => result.mission === scenario.id)?.at,
     }));
   }
 
-  start(network, { id, focus = 'all', seconds, tnk: amount, writesPerSecond = 2 } = {}) {
+  start(network, { id, focus = 'all', seconds, minutes, tnk: amount, writesPerSecond = 2 } = {}) {
     assertPrivate(network?.primary);
     if (this.active) throw new Error('A mission is already running.');
-    if (!validAreas.includes(focus)) throw new Error('Choose a listed mission area.');
+    focus = focusIds.get(focus);
+    if (!focus) throw new Error('Choose a listed mission area.');
     if (!Number.isInteger(writesPerSecond) || writesPerSecond < 1 || writesPerSecond > 4) {
       throw new Error('Choose a rate between 1 and 4 submissions per second.');
     }
     const selected = scenarios.filter(scenario => id ? scenario.id === id : focus === 'all' || scenario.area === focus);
     if (selected.length === 0) throw new Error('Choose a listed mission.');
-    if (selected.some(scenario => scenario.peers > network.peers)) {
+    if (id && selected[0].peers > network.peers) {
       throw new Error('Start a private network with enough funded peers for this mission.');
     }
-    const required = selected.reduce((sum, entry) => sum + coveredUnits(entry.tnk), 0n);
+    const required = totalBudget(selected.filter(scenario => scenario.peers <= network.peers));
     const cap = amount === undefined ? required : coveredUnits(amount);
     if (cap < required) throw new Error('The selected missions require a TNK budget of at least ' + tnk(required) + '.');
-    const time = seconds ?? Math.min(285, selected.reduce((sum, entry) => sum + entry.seconds, 0));
-    if (!Number.isInteger(time) || time < 1 || time > 285) throw new Error('Choose a time budget between 1 and 285 seconds.');
+    if (minutes !== undefined && (typeof minutes !== 'number' || seconds !== undefined)) {
+      throw new Error('Choose the time budget in minutes or seconds.');
+    }
+    const time = seconds ?? (minutes === undefined
+      ? Math.min(maxMissionSeconds, selected.reduce((sum, entry) => sum + entry.seconds, 0))
+      : minutes * 60);
+    if (!Number.isInteger(time) || time < 1 || time > maxMissionSeconds) {
+      throw new Error('Choose a time budget between 1 and ' + maxMissionSeconds + ' seconds.');
+    }
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(time * 1000)]);
     const job = { id: randomUUID(), controller, mission: selected[0].id, startedAt: new Date().toISOString(), cap: tnk(cap), seconds: time };
@@ -85,23 +97,32 @@ export class Missions {
       const scenarioSignal = AbortSignal.any([signal, AbortSignal.timeout(scenario.seconds * 1000)]);
       try {
         scenarioSignal.throwIfAborted();
-        const spend = async units => {
+        const spend = async (units, { cleanup = false } = {}) => {
           if (writes >= scenario.writes || units > remaining || cost + units > coveredUnits(scenario.tnk)) {
             throw new Error('The mission reached its transaction budget.');
           }
           const wait = lastWrite + 1000 / writesPerSecond - performance.now();
-          if (wait > 0) await delay(wait, undefined, { signal: scenarioSignal });
-          scenarioSignal.throwIfAborted();
+          if (wait > 0) await delay(wait, undefined, { signal: cleanup ? undefined : scenarioSignal });
+          if (!cleanup) scenarioSignal.throwIfAborted();
           writes++;
           remaining -= units;
           cost += units;
           lastWrite = performance.now();
         };
-        evidence = await scenario.run({ network, signal: scenarioSignal, spend, artifacts: this.artifacts });
+        evidence = scenario.peers > network.peers
+          ? { blocked: true, message: 'Start a private network with ' + scenario.peers + ' funded peers for this mission.' }
+          : await scenario.run({ network, signal: scenarioSignal, spend, artifacts: this.artifacts });
         scenarioSignal.throwIfAborted();
-        if (evidence?.ok === false) {
-          state = 'fail';
+        if (evidence?.ok === false || evidence?.blocked) {
+          state = evidence.blocked ? 'blocked' : 'fail';
           message = evidence.message;
+        }
+        if (scenario.finding && evidence?.publicationRejected) {
+          const { title, steps } = scenario.finding;
+          const { fingerprint } = await this.findings.create({
+            title, repro: { mission: scenario.id, steps }, evidence: JSON.stringify(evidence), security: false,
+          });
+          evidence.findingFingerprint = fingerprint;
         }
       } catch (error) {
         state = scenarioSignal.aborted ? 'blocked' : 'fail';
@@ -111,7 +132,7 @@ export class Missions {
       completed.push(result);
       this.results = [result, ...this.results].slice(0, 100);
       await writeJson(this.file, this.results);
-      if (scenarioSignal.aborted) break;
+      if (signal.aborted) break;
     }
     return completed;
   }

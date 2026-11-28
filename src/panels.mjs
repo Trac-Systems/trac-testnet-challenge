@@ -1,14 +1,35 @@
-import { tnk } from './rails.mjs';
+import { amountInUnits, tnk } from './rails.mjs';
+import { maxMissionSeconds, missionFocus, testAreas, testnetFaucet } from './mission-options.mjs';
 
-const areas = [
-  ['transactions', 'Transactions'], ['htlc', 'HTLC'], ['epochs', 'Epochs'],
-  ['endpoints', 'Endpoints'], ['subnets', 'Subnets'], ['network', 'Private network'],
-];
 const item = (label, value, extra = {}) => ({ label, value: value ?? '—', ...extra });
+const validatorCost = amountInUnits('0.33');
 
-export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active }) {
+function validatorPanel(validator, wallet, network) {
+  const labels = {
+    none: 'Not whitelisted', requested: 'Whitelist requested', whitelisted: 'Whitelisted',
+    validator: 'Validator', indexer: 'Indexer',
+  };
+  const actions = {
+    none: { label: 'Request whitelisting', tool: 'lab_request_whitelist',
+      ...(!wallet.address && { disabled: 'Create or import a Lab wallet first.' }) },
+    requested: { label: 'Check again', tool: 'lab_check_whitelist' },
+    whitelisted: { label: 'Become a validator', tool: 'lab_become_validator',
+      money: { value: '0.33', unit: 'TNK', text: 'Stake 0.30 TNK and pay a 0.03 TNK network fee.' },
+      ...(amountInUnits(wallet.balance ?? '0', { allowZero: true }) < validatorCost && { disabled: 'You need at least 0.33 TNK.' }) },
+    validator: { label: 'Stop validating', tool: 'lab_unstake',
+      money: { value: '0.03', unit: 'TNK', text: 'Release your stake and pay a 0.03 TNK network fee.' } },
+  };
+  const action = actions[validator.state];
+  if (action && network === 'testnet' && validator.state !== 'requested') {
+    action.disabled = 'This public beta session is read-only.';
+  }
+  return { state: validator.state, label: labels[validator.state], facts: [item('Stake', validator.stake + ' TNK')],
+    ...(action && { action: { args: {}, primary: true, ...action } }) };
+}
+
+export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active, autopilotBudget }) {
   const online = Boolean(node.rpc);
-  const checks = areas.map(([id, label]) => {
+  const checks = testAreas.map(([id, label]) => {
     const entries = missions.filter(mission => mission.area === id);
     const last = results.find(result => entries.some(mission => mission.id === result.mission));
     let state = 'idle';
@@ -16,23 +37,18 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     else if (entries.some(mission => mission.state === 'fail')) state = 'fail';
     else if (entries.some(mission => mission.state === 'blocked')) state = 'blocked';
     else if (entries.length && entries.every(mission => mission.state === 'pass')) state = 'pass';
-    if (id === 'subnets') state = 'blocked';
-    if (id === 'network' && privateNetwork.running) {
-      const invariants = results.find(result => result.evidence?.nodes === privateNetwork.nodes ||
-        ['transfers', 'htlc-claim', 'htlc-refund'].includes(result.mission) && result.state === 'fail');
-      state = invariants?.state ?? 'idle';
-    }
+    const message = results.find(result => result.state === state && entries.some(mission =>
+      mission.id === result.mission && mission.state === state && mission.lastRun === result.at))?.message;
     return { id, label, state, tab: 'missions',
-      ...(entries.length && { passed: entries.filter(mission => mission.state === 'pass').length, total: entries.length }),
-      ...(last && { lastRun: last.at, text: last.message }),
-      ...(id === 'subnets' && { text: 'Waiting for the trac-peer beta branch.' }),
+      passed: entries.filter(mission => mission.state === 'pass').length, total: entries.length,
+      ...(last && { lastRun: last.at }), ...(message && { text: message }),
     };
   });
-  const labels = { none: 'Reader', requested: 'Whitelist requested', whitelisted: 'Whitelisted', validator: 'Validator', indexer: 'Indexer' };
   const nodeLead = {
     value: node.synced ? 'Synced' : online ? 'Syncing' : 'Offline', dot: true, tone: node.synced ? 'ok' : 'warn',
   };
-  const nodeItems = [item('Network', node.network), item('Peers', node.peers), item('Epoch', node.epoch), item('MSB', '0.3.0-beta.4')];
+  const nodeItems = [item('Network', node.network), item('Peers', node.peers), item('Epoch', node.epoch),
+    item('Confirmed length', node.signed), item('MSB', '0.3.0-beta.4')];
   const readerItems = node.reader ? [
     item('First confirmed length', node.reader.firstConfirmedLength),
     item('Confirmed length advanced', node.reader.confirmedLengthAdvanced ? 'Yes' : 'Waiting'),
@@ -44,19 +60,20 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
   return {
     node: { lead: nodeLead, items: nodeItems, more: { tab: 'node', label: 'Node details' } },
     nodeDetail: { lead: nodeLead, items: [...nodeItems, item('RPC', node.rpc, { mono: true }),
-      item('Confirmed length', node.signed), item('Unconfirmed length', node.unsigned), ...readerItems] },
+      item('Unconfirmed length', node.unsigned), ...readerItems] },
     wallet: { lead: { value: wallet.balance ?? '—', unit: 'TNK' },
-      items: [item('Address', wallet.address, { mono: true, copy: Boolean(wallet.address), short: true })] },
-    validator: { state: validator.state, label: labels[validator.state], facts: [item('Stake', validator.stake + ' TNK')] },
+      items: [item('Address', wallet.address, { mono: true, copy: Boolean(wallet.address), short: true })],
+      ...(node.network === 'testnet' && { link: { label: 'Get test TNK', href: testnetFaucet, primary: true } }) },
+    validator: validatorPanel(validator, wallet, node.network),
     checks: { items: checks },
     autopilot: {
       layout: 'row',
       fields: [
-        { name: 'focus', label: 'Focus', type: 'select', options: ['all', 'transactions', 'htlc', 'epochs', 'endpoints'], value: 'all' },
-        { name: 'seconds', label: 'Time budget (seconds)', type: 'number', value: 285 },
-        { name: 'tnk', label: 'TNK budget', type: 'text', value: '0.42' },
+        { name: 'focus', label: 'Focus', type: 'select', options: missionFocus.map(([, label]) => label), value: 'All' },
+        { name: 'minutes', label: 'Time budget (minutes)', type: 'number', value: maxMissionSeconds / 60 },
+        { name: 'tnk', label: 'TNK budget', type: 'text', value: autopilotBudget },
       ],
-      submit: { label: 'Queue autopilot', to: 'inbox', template: 'Run Lab autopilot on the private network with focus {focus}, time budget {seconds} s, and TNK budget {tnk}.' },
+      submit: { label: 'Queue autopilot', to: 'inbox', template: 'Run Lab autopilot on the private network with focus {focus}, time budget {minutes} minutes, and a budget of {tnk} TNK.' },
       ...(active && { meter: {
         label: 'Time used', value: Math.max(0, Math.min(active.seconds, Math.floor((Date.now() - Date.parse(active.startedAt)) / 1000))) + ' s',
         caption: active.seconds + ' s budget', ratio: Math.max(0, Math.min(1, (Date.now() - Date.parse(active.startedAt)) / (active.seconds * 1000))),

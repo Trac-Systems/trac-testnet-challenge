@@ -7,7 +7,7 @@ const string = { type: 'string' };
 const integer = { type: 'integer' };
 const hash = { type: 'string', pattern: '^[a-fA-F0-9]{64}$' };
 const boolean = { type: 'boolean' };
-const missionOptions = { seconds: integer, tnk: string, writesPerSecond: integer };
+const missionOptions = { seconds: integer, minutes: { type: 'number' }, tnk: string, writesPerSecond: integer };
 const notices = { read: { readOnlyHint: true }, local: { openWorldHint: false } };
 const specs = [
   ['status', 'Read the Lab status.', {}, [], 'read'],
@@ -18,6 +18,10 @@ const specs = [
   ['validator_request_whitelist', 'Queue a whitelist request in the private Lab.', {}, [], 'local'],
   ['validator_join', 'Join as a validator on the private network.', { peer: integer }, [], 'local'],
   ['validator_leave', 'Leave the validator role on the private network.', { peer: integer }, [], 'local'],
+  ['request_whitelist', 'Queue a whitelist request in the private Lab.', {}, [], 'local'],
+  ['check_whitelist', 'Check the wallet’s whitelist status.', {}, [], 'read'],
+  ['become_validator', 'Join as a validator on the private network.', {}, [], 'local'],
+  ['unstake', 'Leave the validator role on the private network.', {}, [], 'local'],
   ['transfer', 'Transfer private TNK and wait for signed confirmation.', { from: integer, to: string, amount: string }, ['to', 'amount'], 'local'],
   ['htlc_lock', 'Fund a private escrow until its refund epoch.', {
     from: integer, amount: string, claimAddress: string, refundAddress: string, hashLock: hash, refundEpoch: string,

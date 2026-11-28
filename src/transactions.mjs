@@ -1,8 +1,15 @@
+import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { applyStateMessageFactory } from 'trac-msb/src/messages/state/applyStateMessageFactory.js';
+import { addressToBuffer } from 'trac-msb/src/core/state/utils/address.js';
 import { bigIntTo16ByteBuffer } from 'trac-msb/src/utils/amountSerialization.js';
 import { uint64ToBuffer } from 'trac-msb/src/utils/buffer.js';
+import { createHtlcLockSigningMessage } from 'trac-msb/src/utils/htlcLock.js';
 import { normalizeDecodedPayloadForJson } from 'trac-msb/src/utils/normalizers.js';
 import { amountInUnits, assertPrivate, waitFor } from './rails.mjs';
+
+const fromMsb = createRequire(import.meta.resolve('trac-msb/package.json'));
+const { blake3 } = fromMsb('trac-crypto-api').hash;
 
 export async function readyValidator(node, signal) {
   assertPrivate(node);
@@ -30,18 +37,38 @@ function hashHex(value, name) {
   return value.toLowerCase();
 }
 
-export async function lockPayload(node, { amount, claimAddress, refundAddress = node.wallet.address, hashLock, refundEpoch }) {
+export async function lockPayload(node, {
+  amount, claimAddress, refundAddress = node.wallet.address, hashLock, refundEpoch, metadata,
+  appFee = '0', feeRecipient, cosigners = [],
+}) {
   assertPrivate(node);
   const { address, publicKey } = node.wallet;
   if (typeof refundEpoch !== 'string' || !/^\d{1,20}$/.test(refundEpoch) || BigInt(refundEpoch) > 0xffffffffffffffffn) {
     throw new Error('Enter the refund epoch as a non-negative integer.');
   }
   const factory = applyStateMessageFactory(node.wallet, node.config);
-  return factory.buildPartialHtlcLockOperationMessage(address, await node.state.getIndexerSequenceState(), {
-    amount: bigIntTo16ByteBuffer(amountInUnits(amount)), feeAmount: Buffer.alloc(16), claimAddress, refundAddress,
-    hashLock: hashHex(hashLock, 'hash lock'), refundEpoch: uint64ToBuffer(BigInt(refundEpoch)),
+  const txv = await node.state.getIndexerSequenceState();
+  const lock = {
+    amount: bigIntTo16ByteBuffer(amountInUnits(amount)), feeAmount: bigIntTo16ByteBuffer(amountInUnits(appFee, { allowZero: true })),
+    claimAddress, refundAddress, feeRecipient, metadata,
+    hashLock: Buffer.from(hashHex(hashLock, 'hash lock'), 'hex'), refundEpoch: uint64ToBuffer(BigInt(refundEpoch)),
     signerSet: [publicKey], threshold: 1,
-  }, 'json');
+  };
+  if (cosigners.length) {
+    const ordered = [...cosigners].sort((a, b) => Buffer.compare(a.publicKey, b.publicKey));
+    lock.signerSet.push(...ordered.map(signer => signer.publicKey));
+    lock.threshold = lock.signerSet.length;
+    lock.nonce = randomBytes(32);
+    const addressBytes = value => addressToBuffer(value, node.config.addressPrefix);
+    const message = createHtlcLockSigningMessage(node.config.networkId, addressBytes(address), {
+      txv, ca: addressBytes(claimAddress), ra: addressBytes(refundAddress), am: lock.amount, fa: lock.feeAmount,
+      ...(feeRecipient && { fr: addressBytes(feeRecipient) }), hl: lock.hashLock, re: lock.refundEpoch,
+      ...(metadata !== undefined && { md: metadata }), ss: lock.signerSet, th: Buffer.from([lock.threshold]), in: lock.nonce,
+    });
+    const hash = await blake3(message);
+    lock.cosignerSignatures = ordered.map(signer => signer.sign(hash));
+  }
+  return factory.buildPartialHtlcLockOperationMessage(address, txv, lock, 'json');
 }
 
 export async function settlementPayload(node, { lockId, preimage }, kind) {
