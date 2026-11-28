@@ -1,5 +1,5 @@
-# Brief G handoff
+# Brief I handoff
 
-The standalone Lab is implemented on `lab-g`. Unit tests and the four-node private integration pass. Public sync remains opt-in and unverified. The Hub schema and status adapter need the documented panel and tab support for installation.
+The public beta reader check passed on `lab-i`. It discovered 25 peers and advanced from signed length 174 to 38,111 at epoch 954. The signed beta admin balance was 906.1625 TNK. The independent public RPC comparison was skipped because MSB's pinned docs and configuration give no beta RPC endpoint.
 
-[Delivery report](docs/reports/lab-g.md)
+[Delivery report](docs/reports/lab-i.md)
