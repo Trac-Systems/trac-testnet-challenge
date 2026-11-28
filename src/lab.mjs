@@ -51,7 +51,7 @@ export class Lab {
     const privateNetwork = this.#networkStatus();
     const active = this.missions.status();
     const missionList = this.missions.list();
-    return { running: !this.#closing, startedAt: this.startedAt, mode: this.mode, msb: '0.3.0-beta.4',
+    return { running: !this.#closing, startedAt: this.startedAt, mode: this.mode, msb: '0.3.0-beta.5',
       ...node, wallet, validator, privateNetwork, active,
       panels: panels({ node, wallet, validator, privateNetwork, missions: missionList, results: this.missions.results,
         findings, active, autopilotBudget }),

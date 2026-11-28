@@ -57,7 +57,7 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     value: node.synced ? 'Synced' : online ? 'Syncing' : 'Offline', dot: true, tone: node.synced ? 'ok' : 'warn',
   };
   const nodeItems = [item('Network', node.network), item('Peers', node.peers), item('Epoch', node.epoch),
-    item('Confirmed length', node.signed), item('MSB', '0.3.0-beta.4')];
+    item('Confirmed length', node.signed), item('MSB', '0.3.0-beta.5')];
   const readerItems = node.reader ? [
     item('First confirmed length', node.reader.firstConfirmedLength),
     item('Confirmed length advanced', node.reader.confirmedLengthAdvanced ? 'Yes' : 'Waiting'),

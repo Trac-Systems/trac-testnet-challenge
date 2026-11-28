@@ -10,7 +10,6 @@ import { waitFor } from '../src/rails.mjs';
 import { cli, cliPath, scratchDirectory } from './helpers.mjs';
 
 const fromMsb = createRequire(import.meta.resolve('trac-msb/package.json'));
-const fixed = process.env.LAB_PRIVATE_PROOF_EXPECTATION === 'pass';
 
 test('private feature tests check transfers, HTLCs, epochs, RPC, subnets and replication', { timeout: 340_000 }, async t => {
   const data = await scratchDirectory(t);
@@ -66,7 +65,7 @@ test('private feature tests check transfers, HTLCs, epochs, RPC, subnets and rep
     const passed = results.filter(item => item.state === 'pass').length;
     t.diagnostic(`Private missions: ${passed}/${results.length} passed.`);
     assert.equal(results.length, 17);
-    assert.deepEqual(failures, fixed ? [] : [['validator-publication', 'Proof of publication verification failed']]);
+    assert.deepEqual(failures, []);
     const byId = Object.fromEntries(results.map(item => [item.mission, item.evidence]));
     assert.equal(byId.transfers.fee, '0.03');
     assert.equal(byId.transfers.burned, '0.015');
@@ -92,16 +91,7 @@ test('private feature tests check transfers, HTLCs, epochs, RPC, subnets and rep
     assert.equal(byId['validator-publication'].manifestPresentAtVerification, false);
     assert.equal(byId['validator-publication'].signedAfterReconnect, true);
     const { items: findings } = await call('findings');
-    assert.equal(findings.length, fixed ? 0 : 1);
-    if (!fixed) {
-      const { findingFingerprint } = byId['validator-publication'];
-      const finding = await call('finding_show', { fingerprint: findingFingerprint });
-      assert.equal(finding.status, 'draft');
-      assert.equal(finding.repro.mission, 'validator-publication');
-      assert.match(finding.repro.steps, /mission run validator-publication/);
-      assert.equal(JSON.parse(finding.evidence).publicationRejected, true);
-      t.diagnostic('Reproducible beta.4 finding: ' + findingFingerprint);
-    }
+    assert.equal(findings.length, 0);
 
     const spec = await readFile(fromMsb.resolve('trac-msb/docs/trac_network_http_api.openapi.yaml'), 'utf8');
     const routes = [...spec.matchAll(/^  (\/v1\/[^:\n]+):$/gm)].map(([, path]) => path);
@@ -126,10 +116,9 @@ test('private feature tests check transfers, HTLCs, epochs, RPC, subnets and rep
     const totals = { transactions: 3, htlc: 6, epochs: 4, endpoints: 1, subnets: 1, network: 2 };
     for (const [id, total] of Object.entries(totals)) {
       const cell = status.panels.checks.items.find(item => item.id === id);
-      const missed = !fixed && id === 'network';
-      assert.equal(cell.state, missed ? 'fail' : 'pass', id);
+      assert.equal(cell.state, 'pass', id);
       assert.equal(cell.total, total, id);
-      assert.equal(cell.passed, missed ? total - 1 : total, id);
+      assert.equal(cell.passed, total, id);
     }
     assert.deepEqual(await execute('network', 'down'), { running: false, nodes: 0 });
     assert.equal((await readdir(data)).some(file => file.startsWith('private-')), false);

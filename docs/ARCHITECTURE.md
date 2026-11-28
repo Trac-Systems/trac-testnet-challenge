@@ -5,7 +5,7 @@ testnet with the tester's own wallet and testnet TNK, and uses it for everything
 subnets, and validating. Heavy and destructive tests run on a private local network. Findings go to
 Trac-Systems/main_settlement_bus issues (security findings: private vulnerability report).
 
-Target: MSB v0.3.0-beta.4 (testnet channel `2222trac2network2msb2testnet2222`, bootstrap c184f4ad…; beta.3 nodes on the
+Target: MSB v0.3.0-beta.5 (testnet channel `2222trac2network2msb2testnet2222`, bootstrap c184f4ad…; beta.3 nodes on the
 same network are compatible: same channel, bootstrap and wire format).
 
 ## Processes
@@ -59,7 +59,7 @@ trusting one source.
 
 The ordinary-validator publication mission uses a disposable private network and a requester that has not replicated
 the validator’s writer manifest. On a reproduced rejection, the Lab saves a draft with the mission command and evidence.
-The default MSB dependency stays on beta.4. The fixed comparison suite loads the PR commit in a disposable Lab copy.
+MSB beta.5 (5e4539cb) includes that fix (PR #859), so the mission now passes and stays as a regression check.
 
 Performance uses a fresh four-node loopback network per check. Run it from a private Lab with
 `lab performance run` or `lab_performance_run`. The default profile fits within five minutes.

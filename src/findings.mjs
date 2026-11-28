@@ -33,7 +33,7 @@ function requiredText(value, max, name) {
 
 function description(finding) {
   return [
-    'MSB 0.3.0-beta.4, private Lab network',
+    'MSB 0.3.0-beta.5, private Lab network',
     '## Reproduction', 'Mission: ' + finding.repro.mission, finding.repro.steps,
     '## Evidence', finding.evidence, '<!-- msb-lab:' + finding.fingerprint + ' -->',
   ].join('\n\n');
