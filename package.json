@@ -3,21 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13.0" },
-  "bin": { "lab": "./bin/lab.mjs" },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "lab": "./bin/lab.mjs"
+  },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "test:integration": "node --test test/private.integration.mjs",
+    "test:integration": "LAB_TRAC_PEER_DIR=${LAB_TRAC_PEER_DIR:-../trac-peer-wt-beta} node --test test/private.integration.mjs",
     "test:performance": "node test/performance.integration.mjs",
-    "test:fixed": "node test/run-fixed.mjs",
+    "test:fixed": "LAB_TRAC_PEER_DIR=${LAB_TRAC_PEER_DIR:-../trac-peer-wt-beta} node test/run-fixed.mjs",
     "test:testnet": "node --test test/testnet.integration.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "trac-msb": "https://codeload.github.com/Trac-Systems/main_settlement_bus/tar.gz/5a0d2f08c8617b02a942d560e2f5c3fcfbb586f1",
     "trac-wallet": "2.1.2"
-  },
-  "optionalDependencies": {
-    "trac-peer": "file:../trac-peer-wt-beta"
   }
 }
