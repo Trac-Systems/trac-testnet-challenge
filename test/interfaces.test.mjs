@@ -74,6 +74,9 @@ test('validator actions match each role and public beta stays read-only', () => 
   assert.equal(display('none').validator.action.tool, 'lab_request_whitelist');
   assert.equal(display('requested').validator.action.tool, 'lab_check_whitelist');
   assert.equal(display('whitelisted').validator.action.disabled, 'You need at least 0.33 TNK.');
+  const justShort = panels({ ...input, wallet: { address: 'wallet', balance: '0.329999999999999999' },
+    validator: { state: 'whitelisted', stake: '0' } });
+  assert.equal(justShort.validator.action.disabled, 'You need at least 0.33 TNK.');
   assert.equal(display('validator').validator.action.tool, 'lab_unstake');
   assert.equal(display('indexer').validator.action, undefined);
   const reader = display('none', 'testnet');

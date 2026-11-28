@@ -61,7 +61,11 @@ test('opt-in public beta reader confirms growing signed state and serves loopbac
     assert.match(balance.balance, /^\d+$/);
     assert.deepEqual(await get(node.rpc, '/v1/balance/' + encodeURIComponent(balance.address) + '?confirmed=true'), balance);
     t.diagnostic(`Signed beta admin balance lookup: ${balance.address}, ${tnk(BigInt(balance.balance))} TNK.`);
-    const detail = (await callControl(data, 'status')).panels.nodeDetail.items;
+    const panels = (await callControl(data, 'status')).panels;
+    assert.equal(panels.wallet.link.href, 'https://faucet.trac.network');
+    assert.match(panels.validator.action.disabled, /read-only/);
+    assert.ok(panels.node.items.find(item => item.label === 'Confirmed length').value >= node.signed);
+    const detail = panels.nodeDetail.items;
     assert.equal(detail.find(item => item.label === 'Confirmed length advanced').value, 'Yes');
     assert.equal(detail.find(item => item.label === 'Public beta epoch comparison').value, node.reader.publicEpoch.note);
     assert.equal(detail.find(item => item.label === 'Beta admin address').value, balance.address);

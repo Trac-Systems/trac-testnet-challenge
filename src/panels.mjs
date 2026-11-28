@@ -1,7 +1,8 @@
-import { tnk } from './rails.mjs';
+import { amountInUnits, tnk } from './rails.mjs';
 import { maxMissionSeconds, missionFocus, testAreas, testnetFaucet } from './mission-options.mjs';
 
 const item = (label, value, extra = {}) => ({ label, value: value ?? '—', ...extra });
+const validatorCost = amountInUnits('0.33');
 
 function validatorPanel(validator, wallet, network) {
   const labels = {
@@ -14,7 +15,7 @@ function validatorPanel(validator, wallet, network) {
     requested: { label: 'Check again', tool: 'lab_check_whitelist' },
     whitelisted: { label: 'Become a validator', tool: 'lab_become_validator',
       money: { value: '0.33', unit: 'TNK', text: 'Stake 0.30 TNK and pay a 0.03 TNK network fee.' },
-      ...(Number(wallet.balance) < 0.33 && { disabled: 'You need at least 0.33 TNK.' }) },
+      ...(amountInUnits(wallet.balance ?? '0', { allowZero: true }) < validatorCost && { disabled: 'You need at least 0.33 TNK.' }) },
     validator: { label: 'Stop validating', tool: 'lab_unstake',
       money: { value: '0.03', unit: 'TNK', text: 'Release your stake and pay a 0.03 TNK network fee.' } },
   };
@@ -36,9 +37,11 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     else if (entries.some(mission => mission.state === 'fail')) state = 'fail';
     else if (entries.some(mission => mission.state === 'blocked')) state = 'blocked';
     else if (entries.length && entries.every(mission => mission.state === 'pass')) state = 'pass';
+    const message = results.find(result => result.state === state && entries.some(mission =>
+      mission.id === result.mission && mission.state === state && mission.lastRun === result.at))?.message;
     return { id, label, state, tab: 'missions',
       passed: entries.filter(mission => mission.state === 'pass').length, total: entries.length,
-      ...(last && { lastRun: last.at, text: last.message }),
+      ...(last && { lastRun: last.at }), ...(message && { text: message }),
     };
   });
   const nodeLead = {
