@@ -1,10 +1,26 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { OperationType } from 'trac-msb/src/utils/constants.js';
 import { balance, checkBurn, fee, snapshot } from './mission-checks.mjs';
 import { assertPrivate, waitFor } from './rails.mjs';
+
+// The trac-peer beta is not published yet, so a release ships without it. Developers point LAB_TRAC_PEER_DIR at a
+// checkout of the beta branch; once the branch is published it becomes a dependency pinned by commit.
+async function loadTracPeer() {
+  const dir = process.env.LAB_TRAC_PEER_DIR;
+  const base = dir ? pathToFileURL(resolve(dir) + '/') : null;
+  try {
+    return base
+      ? { peer: await import(new URL('src/index.js', base)), handlers: await import(new URL('src/terminal/handlers.js', base)) }
+      : { peer: await import('trac-peer'), handlers: await import('trac-peer/src/terminal/handlers.js') };
+  } catch (error) {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+    return null;
+  }
+}
 
 async function subnet(ctx) {
   const { network, signal } = ctx;
@@ -12,16 +28,10 @@ async function subnet(ctx) {
   const validator = network.peer(3);
   assertPrivate(requester);
   assertPrivate(validator);
-  let localPeer;
-  try {
-    import.meta.resolve('trac-peer');
-    localPeer = await import('trac-peer');
-  } catch (error) {
-    if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
-    return { blocked: true, message: 'Install the local trac-peer beta checkout and its locked dependencies.' };
-  }
-  const { Contract, Peer, Protocol, Wallet, createConfig, ENV } = localPeer;
-  const { TerminalHandlers } = await import('trac-peer/src/terminal/handlers.js');
+  const loaded = await loadTracPeer();
+  if (!loaded) return { blocked: true, message: 'Waiting for the trac-peer beta branch.' };
+  const { Contract, Peer, Protocol, Wallet, createConfig, ENV } = loaded.peer;
+  const { TerminalHandlers } = loaded.handlers;
   // The fixture wallet is already funded in MSB and never needs to leave memory.
   class SubnetWallet extends Wallet {
     async initKeyPair() {
