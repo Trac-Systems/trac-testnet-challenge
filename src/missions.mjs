@@ -4,9 +4,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { amountInUnits, assertPrivate, tnk } from './rails.mjs';
 import { readJson, writeJson } from './storage.mjs';
 import { scenarios } from './scenarios.mjs';
+import { maxMissionSeconds, missionFocus } from './mission-options.mjs';
 
-const validAreas = ['all', ...new Set(scenarios.map(item => item.area))];
+const focusIds = new Map(missionFocus.flatMap(([id, label]) => [[id, id], [label, id]]));
 const coveredUnits = value => amountInUnits(value, { allowZero: true });
+const totalBudget = selected => selected.reduce((sum, entry) => sum + coveredUnits(entry.tnk), 0n);
+export const autopilotBudget = tnk(totalBudget(scenarios));
 
 export class Missions {
   constructor(data) {
@@ -28,10 +31,11 @@ export class Missions {
     }));
   }
 
-  start(network, { id, focus = 'all', seconds, tnk: amount, writesPerSecond = 2 } = {}) {
+  start(network, { id, focus = 'all', seconds, minutes, tnk: amount, writesPerSecond = 2 } = {}) {
     assertPrivate(network?.primary);
     if (this.active) throw new Error('A mission is already running.');
-    if (!validAreas.includes(focus)) throw new Error('Choose a listed mission area.');
+    focus = focusIds.get(focus);
+    if (!focus) throw new Error('Choose a listed mission area.');
     if (!Number.isInteger(writesPerSecond) || writesPerSecond < 1 || writesPerSecond > 4) {
       throw new Error('Choose a rate between 1 and 4 submissions per second.');
     }
@@ -40,11 +44,18 @@ export class Missions {
     if (selected.some(scenario => scenario.peers > network.peers)) {
       throw new Error('Start a private network with enough funded peers for this mission.');
     }
-    const required = selected.reduce((sum, entry) => sum + coveredUnits(entry.tnk), 0n);
+    const required = totalBudget(selected);
     const cap = amount === undefined ? required : coveredUnits(amount);
     if (cap < required) throw new Error('The selected missions require a TNK budget of at least ' + tnk(required) + '.');
-    const time = seconds ?? Math.min(285, selected.reduce((sum, entry) => sum + entry.seconds, 0));
-    if (!Number.isInteger(time) || time < 1 || time > 285) throw new Error('Choose a time budget between 1 and 285 seconds.');
+    if (minutes !== undefined && (typeof minutes !== 'number' || seconds !== undefined)) {
+      throw new Error('Choose the time budget in minutes or seconds.');
+    }
+    const time = seconds ?? (minutes === undefined
+      ? Math.min(maxMissionSeconds, selected.reduce((sum, entry) => sum + entry.seconds, 0))
+      : minutes * 60);
+    if (!Number.isInteger(time) || time < 1 || time > maxMissionSeconds) {
+      throw new Error('Choose a time budget between 1 and ' + maxMissionSeconds + ' seconds.');
+    }
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(time * 1000)]);
     const job = { id: randomUUID(), controller, mission: selected[0].id, startedAt: new Date().toISOString(), cap: tnk(cap), seconds: time };

@@ -95,6 +95,8 @@
       "network_up",
       "validator_join",
       "validator_leave",
+      "become_validator",
+      "unstake",
       "transfer",
       "htlc_lock",
       "htlc_claim",
