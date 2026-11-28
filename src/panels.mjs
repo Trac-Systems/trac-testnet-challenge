@@ -1,5 +1,6 @@
 import { amountInUnits, tnk } from './rails.mjs';
 import { maxMissionSeconds, missionFocus, testAreas, testnetFaucet } from './mission-options.mjs';
+import { performanceArea, performanceCapacity } from './performance-options.mjs';
 
 const item = (label, value, extra = {}) => ({ label, value: value ?? '—', ...extra });
 const validatorCost = amountInUnits('0.33');
@@ -39,9 +40,17 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     else if (entries.length && entries.every(mission => mission.state === 'pass')) state = 'pass';
     const message = results.find(result => result.state === state && entries.some(mission =>
       mission.id === result.mission && mission.state === state && mission.lastRun === result.at))?.message;
+    const capacity = id === performanceArea && performanceCapacity(results.find(result => result.mission === 'performance-load'));
+    const points = capacity && [
+      capacity.transfersPerSecond === null ? 'Transfer limit not reached'
+        : 'Transfer capacity point ' + capacity.transfersPerSecond + ' tx/s',
+      capacity.htlcPairsPerSecond === null ? 'HTLC limit not reached'
+        : 'HTLC capacity point ' + capacity.htlcPairsPerSecond + ' pairs/s',
+    ].join(' · ');
+    const text = [points, message].filter(Boolean).join(' · ');
     return { id, label, state, tab: 'missions',
       passed: entries.filter(mission => mission.state === 'pass').length, total: entries.length,
-      ...(last && { lastRun: last.at }), ...(message && { text: message }),
+      ...(last && { lastRun: last.at }), ...(text && { text }), ...(capacity && { capacity }),
     };
   });
   const nodeLead = {
@@ -69,7 +78,8 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     autopilot: {
       layout: 'row',
       fields: [
-        { name: 'focus', label: 'Focus', type: 'select', options: missionFocus.map(([, label]) => label), value: 'All' },
+        { name: 'focus', label: 'Focus', type: 'select',
+          options: missionFocus.filter(([id]) => id !== performanceArea).map(([, label]) => label), value: 'All' },
         { name: 'minutes', label: 'Time budget (minutes)', type: 'number', value: maxMissionSeconds / 60 },
         { name: 'tnk', label: 'TNK budget', type: 'text', value: autopilotBudget },
       ],

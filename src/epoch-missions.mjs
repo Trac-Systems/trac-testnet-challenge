@@ -5,7 +5,7 @@ import { bufferToAddress } from 'trac-msb/src/core/state/utils/address.js';
 import { EntryType } from 'trac-msb/src/utils/constants.js';
 import { amountInUnits, assertPrivate, waitFor } from './rails.mjs';
 
-async function signedEpoch(nodes, epoch, signal, timeout = 38_000) {
+export async function signedEpoch(nodes, epoch, signal, timeout = 38_000) {
   await waitFor('a signed epoch on the selected private nodes', async () =>
     (await Promise.all(nodes.map(node => node.state.getCurrentEpoch()))).every(value => value !== null && value >= epoch),
   { signal, timeout });
@@ -44,7 +44,7 @@ async function interval({ network, signal }) {
   return { start: start.toString(), next: next.toString(), hash, elapsedMs, intervalMs };
 }
 
-async function changeIndexer(ctx, peer, join, cleanup = false) {
+export async function changeIndexer(ctx, peer, join, cleanup = false) {
   const { network, signal } = ctx;
   assertPrivate(network.admin);
   assertPrivate(peer);

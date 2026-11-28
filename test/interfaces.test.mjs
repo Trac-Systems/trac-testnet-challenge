@@ -41,10 +41,15 @@ test('MCP exposes Lab tools with schemas and keeps submission confirmation out o
   await client.connect(clientTransport);
   const { tools } = await client.listTools();
   assert.ok(tools.some(tool => tool.name === 'lab_htlc_lock'));
+  const performance = tools.find(tool => tool.name === 'lab_performance_run');
+  assert.deepEqual(performance.inputSchema.properties.long, { type: 'boolean' });
+  assert.ok(tools.find(tool => tool.name === 'lab_performance_results').annotations.readOnlyHint);
   assert.deepEqual(JSON.parse((await client.callTool({ name: 'lab_status' })).content[0].text), { running: true });
   const invalid = await client.callTool({ name: 'lab_finding_file', arguments: { fingerprint: '1'.repeat(64), confirmed: true } });
   assert.equal(invalid.isError, true);
-  assert.deepEqual(calls, [['status', {}]]);
+  const job = await client.callTool({ name: 'lab_performance_run', arguments: { long: true, p95Ms: 1000, errorPercent: 2.5 } });
+  assert.equal(Boolean(job.isError), false);
+  assert.deepEqual(calls, [['status', {}], ['performance_run', { long: true, p95Ms: 1000, errorPercent: 2.5 }]]);
 });
 
 test('checks and form panels use Hub API data shapes', () => {

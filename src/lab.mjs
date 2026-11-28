@@ -173,12 +173,15 @@ export class Lab {
       case 'network_status': return this.#networkStatus();
       case 'network_down': return this.#exclusive(() => this.#down());
       case 'missions_list': return { missions: this.missions.list(), results: this.missions.results };
+      case 'performance_results': return this.missions.performanceResults(args.run);
+      case 'performance_run':
+        return this.#mutate(() => this.missions.start(this.#private(false), { ...args, id: undefined, focus: 'performance' }));
       case 'mission_run':
         return this.#mutate(() => {
           if (typeof args.id !== 'string') throw new Error('Choose a listed mission.');
-          return this.missions.start(this.#private(), args);
+          return this.missions.start(this.#private(false), args);
         });
-      case 'autopilot': return this.#mutate(() => this.missions.start(this.#private(), { ...args, id: undefined }));
+      case 'autopilot': return this.#mutate(() => this.missions.start(this.#private(false), { ...args, id: undefined }));
       case 'mission_stop': return this.missions.stop();
       case 'findings': return { items: await this.findings.list() };
       case 'finding_create': return this.#exclusive(() => this.findings.create(args));
@@ -187,7 +190,7 @@ export class Lab {
       case 'finding_report_private': return this.#exclusive(() => this.findings.submit(args, 'private'));
       case 'repro':
         return this.#mutate(async () => {
-          const network = this.#private();
+          const network = this.#private(false);
           const finding = await this.findings.show(args.fingerprint);
           return this.missions.start(network, { id: finding.repro.mission });
         });
