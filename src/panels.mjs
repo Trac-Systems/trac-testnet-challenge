@@ -53,8 +53,12 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
       ...(last && { lastRun: last.at }), ...(text && { text }), ...(capacity && { capacity }),
     };
   });
+  // A private Lab has no node until its network starts; that is not an outage.
+  const notStarted = !online && node.network === 'private' && !privateNetwork.running;
   const nodeLead = {
-    value: node.synced ? 'Synced' : online ? 'Syncing' : 'Offline', dot: true, tone: node.synced ? 'ok' : 'warn',
+    value: node.synced ? 'Synced' : online ? 'Syncing' : notStarted ? 'Not started' : 'Offline', dot: true,
+    tone: node.synced ? 'ok' : notStarted ? 'info' : 'warn',
+    ...(notStarted && { caption: 'Run autopilot to start the private network.' }),
   };
   const nodeItems = [item('Network', node.network), item('Peers', node.peers), item('Epoch', node.epoch),
     item('Confirmed length', node.signed), item('MSB', '0.3.0-beta.5')];
@@ -83,13 +87,13 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
         { name: 'minutes', label: 'Time budget (minutes)', type: 'number', value: maxMissionSeconds / 60 },
         { name: 'tnk', label: 'TNK budget', type: 'text', value: autopilotBudget },
       ],
-      submit: { label: 'Queue autopilot', to: 'inbox', template: 'Run Lab autopilot on the private network with focus {focus}, time budget {minutes} minutes, and a budget of {tnk} TNK.' },
+      submit: { label: 'Run autopilot', to: 'tool', tool: 'lab_autopilot' },
       ...(active && { meter: {
         label: 'Time used', value: Math.max(0, Math.min(active.seconds, Math.floor((Date.now() - Date.parse(active.startedAt)) / 1000))) + ' s',
         caption: active.seconds + ' s budget', ratio: Math.max(0, Math.min(1, (Date.now() - Date.parse(active.startedAt)) / (active.seconds * 1000))),
       } }),
     },
-    private: { lead: { value: privateNetwork.running ? 'Running' : 'Offline' }, items: [item('Nodes', privateNetwork.nodes)] },
+    private: { lead: { value: privateNetwork.running ? 'Running' : 'Not started' }, items: [item('Nodes', privateNetwork.nodes)] },
     missions: { items: missions.map(mission => ({ id: mission.id, title: mission.label, text: mission.id, badge: mission.state })) },
     drafts: { items: findings.filter(finding => !finding.url).map(finding => ({
       id: finding.fingerprint, title: finding.title, text: finding.security ? 'Private report' : 'Issue draft',
