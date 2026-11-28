@@ -87,7 +87,8 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
         { name: 'minutes', label: 'Time budget (minutes)', type: 'number', value: maxMissionSeconds / 60 },
         { name: 'tnk', label: 'TNK budget', type: 'text', value: autopilotBudget },
       ],
-      submit: { label: 'Run autopilot', to: 'tool', tool: 'lab_autopilot' },
+      submit: { label: 'Run autopilot', to: 'tool', tool: 'lab_autopilot',
+        money: { field: 'tnk', unit: 'TNK', text: 'Autopilot spends up to {tnk} TNK of private Lab coins and starts the private network if needed.' } },
       ...(active && { meter: {
         label: 'Time used', value: Math.max(0, Math.min(active.seconds, Math.floor((Date.now() - Date.parse(active.startedAt)) / 1000))) + ' s',
         caption: active.seconds + ' s budget', ratio: Math.max(0, Math.min(1, (Date.now() - Date.parse(active.startedAt)) / (active.seconds * 1000))),

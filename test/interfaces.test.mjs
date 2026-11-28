@@ -68,7 +68,8 @@ test('checks and form panels use Hub API data shapes', () => {
   assert.equal(value.validator.action.money.value, '0.33');
   assert.ok(value.autopilot.fields[0].options.includes('Private network'));
   assert.equal(value.autopilot.fields[1].name, 'minutes');
-  assert.deepEqual(value.autopilot.submit, { label: 'Run autopilot', to: 'tool', tool: 'lab_autopilot' });
+  assert.deepEqual({ ...value.autopilot.submit, money: undefined }, { label: 'Run autopilot', to: 'tool', tool: 'lab_autopilot', money: undefined });
+  assert.deepEqual([value.autopilot.submit.money.field, value.autopilot.submit.money.unit], ['tnk', 'TNK']);
 });
 
 test('validator actions match each role and public beta stays read-only', () => {

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkEndpoints } from './endpoints.mjs';
@@ -95,6 +96,8 @@ export class Lab {
   async #up(args) {
     this.#private(false);
     if (this.network) return this.#networkStatus();
+    // The private network only uses local Lab coins, so a first start may create the wallet.
+    if (!existsSync(this.walletStore.path)) await this.walletStore.create();
     const wallet = await this.walletStore.load();
     const network = new PrivateNetwork(this.data, wallet, { peers: args.peers });
     await network.open();
@@ -181,7 +184,10 @@ export class Lab {
           if (typeof args.id !== 'string') throw new Error('Choose a listed mission.');
           return this.missions.start(this.#private(false), args);
         });
-      case 'autopilot': return this.#mutate(() => this.missions.start(this.#private(false), { ...args, id: undefined }));
+      case 'autopilot': return this.#mutate(async () => {
+        if (!this.network) await this.#up({});
+        return this.missions.start(this.#private(false), { ...args, id: undefined });
+      });
       case 'mission_stop': return this.missions.stop();
       case 'findings': return { items: await this.findings.list() };
       case 'finding_create': return this.#exclusive(() => this.findings.create(args));
