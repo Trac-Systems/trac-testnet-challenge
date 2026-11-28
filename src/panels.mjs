@@ -81,16 +81,18 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     checks: { items: checks },
     autopilot: {
       layout: 'row',
-      fields: [
+      // While a run is active the form shows its progress and a Stop button instead of a second Run.
+      fields: active ? [] : [
         { name: 'focus', label: 'Focus', type: 'select',
           options: missionFocus.filter(([id]) => id !== performanceArea).map(([, label]) => label), value: 'All' },
         { name: 'minutes', label: 'Time budget (minutes)', type: 'number', value: maxMissionSeconds / 60 },
         { name: 'tnk', label: 'TNK budget', type: 'text', value: autopilotBudget },
       ],
-      submit: { label: 'Run autopilot', to: 'tool', tool: 'lab_autopilot',
-        money: { field: 'tnk', unit: 'TNK', text: 'Autopilot spends up to {tnk} TNK of private Lab coins and starts the private network if needed.' } },
+      submit: active ? { label: 'Stop autopilot', to: 'tool', tool: 'lab_mission_stop' }
+        : { label: 'Run autopilot', to: 'tool', tool: 'lab_autopilot',
+          money: { field: 'tnk', unit: 'TNK', text: 'Autopilot spends up to {tnk} TNK of private Lab coins and starts the private network if needed.' } },
       ...(active && { meter: {
-        label: 'Time used', value: Math.max(0, Math.min(active.seconds, Math.floor((Date.now() - Date.parse(active.startedAt)) / 1000))) + ' s',
+        label: 'Running: ' + active.mission, value: Math.max(0, Math.min(active.seconds, Math.floor((Date.now() - Date.parse(active.startedAt)) / 1000))) + ' s',
         caption: active.seconds + ' s budget', ratio: Math.max(0, Math.min(1, (Date.now() - Date.parse(active.startedAt)) / (active.seconds * 1000))),
       } }),
     },

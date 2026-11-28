@@ -116,3 +116,16 @@ test('offline CLI publishes JSON status and refuses mainnet', async t => {
   assert.deepEqual(JSON.parse(await cli(data, 'status', '--json')), { running: false });
   await assert.rejects(cli(data, 'start', '--network', 'mainnet'), /Mainnet is refused/);
 });
+
+test('a running autopilot shows its progress and Stop; an unstarted private node says Not started', () => {
+  const base = { wallet: { balance: '20', address: 'test-address' }, validator: { state: 'whitelisted', stake: '0' },
+    missions: [], findings: [], results: [], autopilotBudget: '1.67' };
+  const active = { id: 'run', mission: 'transfers', startedAt: new Date(Date.now() - 8000).toISOString(), cap: '1.67', seconds: 300 };
+  const running = panels({ ...base, node: { network: 'private', peers: 4, synced: true }, privateNetwork: { running: true, nodes: 5 }, active });
+  assert.deepEqual(running.autopilot.fields, []);
+  assert.deepEqual(running.autopilot.submit, { label: 'Stop autopilot', to: 'tool', tool: 'lab_mission_stop' });
+  assert.equal(running.autopilot.meter.label, 'Running: transfers');
+  const idle = panels({ ...base, node: { network: 'private', peers: 0 }, privateNetwork: { running: false, nodes: 0 } });
+  assert.equal(idle.node.lead.value, 'Not started');
+  assert.equal(idle.autopilot.submit.label, 'Run autopilot');
+});
