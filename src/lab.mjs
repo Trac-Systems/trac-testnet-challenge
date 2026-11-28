@@ -22,8 +22,8 @@ export class Lab {
     this.log = log;
     this.startedAt = new Date().toISOString();
     this.walletStore = new WalletStore(data);
-    this.missions = new Missions(data);
     this.findings = new Findings(data, gh);
+    this.missions = new Missions(data, this.findings);
     this.whitelistQueue = join(data, 'whitelist-requests.json');
     this.network = null;
     this.reader = null;

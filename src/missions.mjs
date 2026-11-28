@@ -12,8 +12,9 @@ const totalBudget = selected => selected.reduce((sum, entry) => sum + coveredUni
 export const autopilotBudget = tnk(totalBudget(scenarios));
 
 export class Missions {
-  constructor(data) {
+  constructor(data, findings) {
     this.file = join(data, 'missions.json');
+    this.findings = findings;
     this.results = [];
     this.artifacts = {};
     this.active = null;
@@ -24,7 +25,7 @@ export class Missions {
   }
 
   list() {
-    return scenarios.map(({ run, ...scenario }) => ({
+    return scenarios.map(({ run, finding, ...scenario }) => ({
       ...scenario, state: this.active?.mission === scenario.id ? 'running' :
         this.results.find(result => result.mission === scenario.id)?.state ?? 'idle',
       lastRun: this.results.find(result => result.mission === scenario.id)?.at,
@@ -41,10 +42,10 @@ export class Missions {
     }
     const selected = scenarios.filter(scenario => id ? scenario.id === id : focus === 'all' || scenario.area === focus);
     if (selected.length === 0) throw new Error('Choose a listed mission.');
-    if (selected.some(scenario => scenario.peers > network.peers)) {
+    if (id && selected[0].peers > network.peers) {
       throw new Error('Start a private network with enough funded peers for this mission.');
     }
-    const required = totalBudget(selected);
+    const required = totalBudget(selected.filter(scenario => scenario.peers <= network.peers));
     const cap = amount === undefined ? required : coveredUnits(amount);
     if (cap < required) throw new Error('The selected missions require a TNK budget of at least ' + tnk(required) + '.');
     if (minutes !== undefined && (typeof minutes !== 'number' || seconds !== undefined)) {
@@ -96,23 +97,32 @@ export class Missions {
       const scenarioSignal = AbortSignal.any([signal, AbortSignal.timeout(scenario.seconds * 1000)]);
       try {
         scenarioSignal.throwIfAborted();
-        const spend = async units => {
+        const spend = async (units, { cleanup = false } = {}) => {
           if (writes >= scenario.writes || units > remaining || cost + units > coveredUnits(scenario.tnk)) {
             throw new Error('The mission reached its transaction budget.');
           }
           const wait = lastWrite + 1000 / writesPerSecond - performance.now();
-          if (wait > 0) await delay(wait, undefined, { signal: scenarioSignal });
-          scenarioSignal.throwIfAborted();
+          if (wait > 0) await delay(wait, undefined, { signal: cleanup ? undefined : scenarioSignal });
+          if (!cleanup) scenarioSignal.throwIfAborted();
           writes++;
           remaining -= units;
           cost += units;
           lastWrite = performance.now();
         };
-        evidence = await scenario.run({ network, signal: scenarioSignal, spend, artifacts: this.artifacts });
+        evidence = scenario.peers > network.peers
+          ? { blocked: true, message: 'Start a private network with ' + scenario.peers + ' funded peers for this mission.' }
+          : await scenario.run({ network, signal: scenarioSignal, spend, artifacts: this.artifacts });
         scenarioSignal.throwIfAborted();
-        if (evidence?.ok === false) {
-          state = 'fail';
+        if (evidence?.ok === false || evidence?.blocked) {
+          state = evidence.blocked ? 'blocked' : 'fail';
           message = evidence.message;
+        }
+        if (scenario.finding && evidence?.publicationRejected) {
+          const { title, steps } = scenario.finding;
+          const { fingerprint } = await this.findings.create({
+            title, repro: { mission: scenario.id, steps }, evidence: JSON.stringify(evidence), security: false,
+          });
+          evidence.findingFingerprint = fingerprint;
         }
       } catch (error) {
         state = scenarioSignal.aborted ? 'blocked' : 'fail';
@@ -122,7 +132,7 @@ export class Missions {
       completed.push(result);
       this.results = [result, ...this.results].slice(0, 100);
       await writeJson(this.file, this.results);
-      if (scenarioSignal.aborted) break;
+      if (signal.aborted) break;
     }
     return completed;
   }

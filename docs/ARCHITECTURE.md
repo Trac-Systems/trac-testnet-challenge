@@ -36,8 +36,8 @@ The interactive console stays available for humans (`lab console`).
 1. Install (through the hub or standalone) → wallet created or imported → address shown.
 2. Fund: faucet (https://faucet.trac.network, no wallet needed) → balance visible.
 3. Node syncs on the beta testnet → "Synced".
-4. Missions start (autopilot or steered): transactions, HTLC, epochs, endpoints; subnets once the trac-peer beta branch
-   exists (trac-peer pinned by commit from its dedicated beta branch; never main).
+4. Missions start (autopilot or individually). All mission writes use the private Lab network. Subnet coverage
+   uses the local trac-peer beta checkout during development. The release will pin a GitHub commit from its beta branch.
 5. Validating (optional, one part): whitelist request (OPEN OWNER QUESTION — default: the Lab files a request with the
    node address to a queue the testnet admin approves in batches) → become validator (0.03 TNK fee + 0.3 TNK stake) →
    health (stake, fees earned, epochs signed; downgraded/banned with the plain reason).
@@ -50,11 +50,15 @@ The interactive console stays available for humans (`lab console`).
 | HTLC | lock → claim; lock → refund after deadline; refund before deadline must fail; multisig lock auth; app fee; signed metadata; /v1/htlc endpoints; RPC broadcast of HTLC | state + balances match docs/htlc_lock_operation.md on our node and on the network |
 | Epochs | observe epoch proposals/appends; /v1/current-epoch; consensus-config; churn on the private network | monotonic epochs, interval within config, no divergent epoch between nodes |
 | Endpoints | every /v1 route of the tester's node (health, balance, txv, fee, confirmed-length, tx, tx/details, tx-hashes, account, current-epoch, consensus-config, htlc…) | matches openapi (docs/trac_network_http_api.openapi.yaml) and the node's own state |
-| Subnets | deploy bootstrap, subnet TX via trac-peer beta | blocked until the trac-peer beta branch exists |
+| Subnets | deploy bootstrap, submit two subnet transactions via trac-peer beta | every MSB node confirms the registration and transactions, and the signed subnet counter and fee distribution agree |
 | Private network | load ramp, indexer churn, partitions, invalid/duplicate/expired tx floods, fresh-node sync | invariants hold (no double spend, conservation of TNK, same state hash), p95 confirm, no crash/leak |
 
 Invariants are checked from the node's own state plus a second view (another tester's node or the public RPC), never by
 trusting one source.
+
+The ordinary-validator publication mission uses a disposable private network and a requester that has not replicated
+the validator’s writer manifest. On a reproduced rejection, the Lab saves a draft with the mission command and evidence.
+The default MSB dependency stays on beta.4. The fixed comparison suite loads the PR commit in a disposable Lab copy.
 
 ### Public beta reader
 
