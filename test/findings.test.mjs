@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Findings } from '../src/findings.mjs';
+import { waitFor } from '../src/rails.mjs';
 import { scratchDirectory } from './helpers.mjs';
 
 const repoUrl = 'https://github.com/Trac-Systems/main_settlement_bus';
@@ -56,4 +57,68 @@ test('an open issue is reused and security findings go only to the private repor
   assert.equal(submitted.status, 'private');
   assert.match(calls[1].args.join(' '), /security-advisories\/reports/);
   assert.equal(JSON.parse(calls[1].input).summary, draft.title);
+});
+
+test('automatic issues reuse matches, persist the three-per-day cap, and leave private reports private', async t => {
+  const data = await scratchDirectory(t);
+  const events = [];
+  let duplicateFingerprint;
+  let signedIn = true;
+  const gh = async () => assert.fail('Only the fake issue client should be called.');
+  const issueClient = {
+    available: async () => signedIn,
+    find: async (fingerprint, options) => {
+      assert.equal(options.state, 'all');
+      events.push(['find', fingerprint]);
+      return fingerprint === duplicateFingerprint ? repoUrl + '/issues/13' : undefined;
+    },
+    create: async (title, body) => {
+      events.push(['create', title, body]);
+      return repoUrl + '/issues/' + (20 + events.length);
+    },
+  };
+  let findings = new Findings(data, gh, issueClient);
+  const auto = async finding => {
+    await findings.enqueueAutomatic(finding, 3);
+    return waitFor('automatic issue status', async () => {
+      const saved = await findings.show(finding.fingerprint);
+      return saved.automatic?.state !== 'pending' && saved;
+    });
+  };
+  const duplicate = await findings.create(draft);
+  duplicateFingerprint = duplicate.fingerprint;
+  const linked = await auto(duplicate);
+  assert.equal(linked.automatic.state, 'duplicate');
+  assert.equal(linked.url, repoUrl + '/issues/13');
+  assert.deepEqual(await findings.autoStatus(3), { limit: 3, used: 0 });
+  for (let index = 0; index < 3; index++) {
+    const finding = await findings.create({ ...draft, title: draft.title + ' ' + index });
+    const submitted = await auto(finding);
+    assert.equal(submitted.status, 'filed');
+    assert.match(events.at(-1)[2], new RegExp('msb-lab:' + finding.fingerprint));
+  }
+  await findings.close();
+  findings = new Findings(data, gh, issueClient);
+  const fourth = await findings.create({ ...draft, title: 'Fourth report today' });
+  const limited = await auto(fourth);
+  assert.equal(limited.status, 'draft');
+  assert.equal(limited.automatic.state, 'limited');
+  assert.deepEqual(await findings.autoStatus(3), { limit: 3, used: 3 });
+  assert.equal(events.filter(([name]) => name === 'create').length, 3);
+
+  const before = events.length;
+  const privateReport = await findings.create({ ...draft, security: true });
+  const keptPrivate = await auto(privateReport);
+  assert.deepEqual(keptPrivate, privateReport);
+  assert.equal(events.length, before);
+  assert.equal((await findings.submit(privateReport, 'private')).needsConfirmation, true);
+
+  signedIn = false;
+  const offline = await findings.create({ ...draft, title: 'Report without a GitHub login' });
+  const saved = await auto(offline);
+  assert.equal(saved.status, 'draft');
+  assert.equal(saved.automatic.state, 'unavailable');
+  assert.match(saved.automatic.message, /GitHub CLI is missing or signed out/);
+  assert.equal(events.length, before);
+  await findings.close();
 });

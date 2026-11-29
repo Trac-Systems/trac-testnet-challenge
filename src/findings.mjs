@@ -9,13 +9,13 @@ const repo = 'Trac-Systems/main_settlement_bus';
 const root = 'https://github.com/' + repo;
 const fingerprintPattern = /^[a-f0-9]{64}$/;
 
-export function runGh(args, input) {
+export function runGh(args, input, { timeout = 25_000 } = {}) {
   const env = { ...process.env, GH_PROMPT_DISABLED: '1' };
   for (const key of Object.keys(env)) {
     if (/^(LAB_|GH_TOKEN$|GITHUB_TOKEN$|GH_ENTERPRISE_TOKEN$|GITHUB_ENTERPRISE_TOKEN$|GH_HOST$)/.test(key)) delete env[key];
   }
   return new Promise((resolve, reject) => {
-    const child = execFile('gh', args, { env, timeout: 25_000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+    const child = execFile('gh', args, { env, timeout, maxBuffer: 1024 * 1024 }, (error, stdout) => {
       if (error) reject(new Error('GitHub CLI could not complete the request. Check your own GitHub login and repository access.'));
       else resolve(stdout);
     });
@@ -46,10 +46,46 @@ function githubUrl(value, type) {
   return value;
 }
 
+function githubIssues(gh) {
+  return {
+    async available() {
+      await gh(['auth', 'status', '--hostname', 'github.com'], undefined, { timeout: 5_000 });
+      return true;
+    },
+    async find(fingerprint, { state, timeout } = {}) {
+      const issues = JSON.parse(await gh(['issue', 'list', '--repo', 'github.com/' + repo, '--state', state ?? 'all',
+        '--search', fingerprint + ' in:body', '--json', 'body,url'], undefined, { timeout }));
+      return issues.find(issue => issue.body?.includes('<!-- msb-lab:' + fingerprint + ' -->'))?.url;
+    },
+    async create(title, body, { timeout } = {}) {
+      return (await gh(['issue', 'create', '--repo', 'github.com/' + repo,
+        '--title=' + title, '--body-file', '-'], body, { timeout })).trim();
+    },
+  };
+}
+
 export class Findings {
-  constructor(data, gh = runGh) {
+  #tail = Promise.resolve();
+  #submission = Promise.resolve();
+  #stopping = false;
+
+  constructor(data, gh = runGh, issueClient = githubIssues(gh)) {
     this.directory = join(data, 'findings');
     this.gh = gh;
+    this.issueClient = issueClient;
+    this.dailyFile = join(data, 'automatic-issues.json');
+  }
+
+  #exclusive(work) {
+    const next = this.#tail.then(work);
+    this.#tail = next.catch(() => {});
+    return next;
+  }
+
+  #queueSubmission(work) {
+    const next = this.#submission.then(work);
+    this.#submission = next.catch(() => {});
+    return next;
   }
 
   async list() {
@@ -60,7 +96,8 @@ export class Findings {
     const values = await Promise.all(files.filter(file => file.endsWith('.json') && fingerprintPattern.test(file.slice(0, -5)))
       .map(file => readJson(join(this.directory, file))));
     return values.filter(Boolean).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map(({ fingerprint, title, security, status, createdAt, url }) => ({ fingerprint, title, security, status, createdAt, url }));
+      .map(({ fingerprint, title, security, status, createdAt, url, automatic }) =>
+        ({ fingerprint, title, security, status, createdAt, url, ...(automatic && { automatic }) }));
   }
 
   async show(fingerprint) {
@@ -70,12 +107,17 @@ export class Findings {
     return finding;
   }
 
-  async create({ title, repro, evidence, security = false }) {
+  create(args, { customMission } = {}) {
+    return this.#exclusive(() => this.#create(args, customMission));
+  }
+
+  async #create({ title, repro, evidence, security = false }, customMission) {
     title = requiredText(title, 160, 'a title');
     const steps = requiredText(repro?.steps, 8_000, 'reproduction steps');
     evidence = requiredText(evidence, 12_000, 'evidence');
     const mission = repro?.mission;
-    if (!scenarios.some(item => item.id === mission) || typeof security !== 'boolean') {
+    if (!(mission === customMission || scenarios.some(item => item.id === mission)) || typeof mission !== 'string' ||
+        typeof security !== 'boolean') {
       throw new Error('Choose a private Lab mission as the reproduction and classify the finding.');
     }
     const fingerprint = createHash('sha256')
@@ -90,7 +132,11 @@ export class Findings {
     return finding;
   }
 
-  async submit({ fingerprint, confirmed = false }, type) {
+  submit(args, type) {
+    return this.#queueSubmission(() => this.#submit(args, type));
+  }
+
+  async #submit({ fingerprint, confirmed = false }, type) {
     const finding = await this.show(fingerprint);
     if (finding.security !== (type === 'private')) {
       throw new Error(finding.security ? 'Security findings can only be reported privately.' : 'Use the public issue draft for this finding.');
@@ -106,16 +152,81 @@ export class Findings {
       JSON.stringify({ summary: finding.title, description: description(finding) })));
       url = githubUrl(result.html_url, type);
     } else {
-      const issues = JSON.parse(await this.gh(['issue', 'list', '--repo', 'github.com/' + repo, '--state', 'open',
-        '--search', finding.fingerprint + ' in:body', '--json', 'body,url']));
-      const duplicate = issues.find(issue => issue.body?.includes('<!-- msb-lab:' + finding.fingerprint + ' -->'));
-      const link = duplicate?.url ?? (await this.gh(['issue', 'create', '--repo', 'github.com/' + repo,
-        '--title', finding.title, '--body-file', '-'], description(finding))).trim();
+      const duplicate = await this.issueClient.find(fingerprint, { state: 'open' });
+      const link = duplicate ?? await this.issueClient.create(finding.title, description(finding));
       url = githubUrl(link, type);
     }
 
-    const filed = { ...finding, url, status: type === 'private' ? 'private' : 'filed' };
-    await writeJson(join(this.directory, fingerprint + '.json'), filed);
-    return filed;
+    return this.#exclusive(async () => {
+      const filed = { ...await this.show(fingerprint), url, status: type === 'private' ? 'private' : 'filed' };
+      await writeJson(join(this.directory, fingerprint + '.json'), filed);
+      return filed;
+    });
+  }
+
+  async autoStatus(limit) {
+    const day = new Date().toISOString().slice(0, 10);
+    const usage = await readJson(this.dailyFile);
+    return { limit, used: usage?.day === day ? usage.reserved.length : 0 };
+  }
+
+  async enqueueAutomatic(finding, limit) {
+    if (finding.security || finding.url) return finding;
+    const store = async state => {
+      const updated = { ...finding, ...state };
+      await writeJson(join(this.directory, finding.fingerprint + '.json'), updated);
+      return updated;
+    };
+    const pending = await this.#exclusive(async () => {
+      finding = await this.show(finding.fingerprint);
+      if (finding.url || finding.automatic?.state === 'pending') return false;
+      await store({ automatic: { state: 'pending', message: 'Waiting for GitHub issue filing.' } });
+      return true;
+    });
+    if (!pending) return;
+    void this.#queueSubmission(async () => {
+      finding = await this.show(finding.fingerprint);
+      if (finding.url) return finding;
+      const draft = (state, message) => store({ automatic: { state, message } });
+      if (this.#stopping) return draft('interrupted', 'Draft saved. Automatic filing was interrupted.');
+      const available = await Promise.resolve().then(() => this.issueClient.available()).catch(() => false);
+      if (!available) return draft('unavailable', 'Draft saved. GitHub CLI is missing or signed out.');
+      try {
+        const duplicate = await this.issueClient.find(finding.fingerprint, { state: 'all', timeout: 5000 });
+        let url = duplicate;
+        if (!url) {
+          const day = new Date().toISOString().slice(0, 10);
+          const usage = await readJson(this.dailyFile);
+          const reserved = usage?.day === day ? usage.reserved : [];
+          if (reserved.includes(finding.fingerprint)) {
+            return draft('unverified', 'Draft saved. An earlier filing attempt could not be verified.');
+          }
+          if (reserved.length >= limit) return draft('limited', 'Draft saved. The daily automatic issue limit was reached.');
+          // A request may create an issue even if the client loses its response.
+          await writeJson(this.dailyFile, { day, reserved: [...reserved, finding.fingerprint] });
+          url = await this.issueClient.create(finding.title, description(finding), { timeout: 5000 });
+        }
+        return store({ url: githubUrl(url, 'issue'), status: 'filed', automatic: {
+          state: duplicate ? 'duplicate' : 'filed', message: duplicate ? 'Linked the existing issue.' : 'Opened a GitHub issue.',
+        } });
+      } catch {
+        return draft('failed', 'Draft saved. GitHub could not complete automatic filing.');
+      }
+    }).catch(() => {});
+  }
+
+  async recoverAutomatic() {
+    for (const finding of await this.list()) {
+      if (finding.status !== 'draft' || finding.automatic?.state !== 'pending') continue;
+      const full = await this.show(finding.fingerprint);
+      await writeJson(join(this.directory, finding.fingerprint + '.json'), { ...full, automatic: {
+        state: 'interrupted', message: 'Draft saved. Automatic filing was interrupted.',
+      } });
+    }
+  }
+
+  async close() {
+    this.#stopping = true;
+    await this.#submission;
   }
 }
