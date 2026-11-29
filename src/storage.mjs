@@ -12,14 +12,18 @@ export async function privateDir(path) {
   await chmod(path, 0o700);
 }
 
-export async function writeJson(path, value) {
+export async function writeText(path, value) {
   const tmp = join(dirname(path), '.tmp-' + randomUUID());
   try {
-    await writeFile(tmp, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600 });
+    await writeFile(tmp, value, { flag: 'wx', mode: 0o600 });
     await rename(tmp, path);
   } finally {
     await rm(tmp, { force: true });
   }
+}
+
+export function writeJson(path, value) {
+  return writeText(path, JSON.stringify(value) + '\n');
 }
 
 export async function readJson(path, missing = null) {

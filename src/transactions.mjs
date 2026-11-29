@@ -19,10 +19,19 @@ export async function readyValidator(node, signal) {
 
 export async function transfer(network, { from, to, amount }, signal) {
   const node = network.peer(from);
+  const prepared = await prepareTransfer(node, { to, amount }, signal);
+  return sendPreparedTransfer(network, node, prepared, signal);
+}
+
+export async function prepareTransfer(node, { to, amount }, signal) {
   assertPrivate(node);
   amountInUnits(amount);
   await readyValidator(node, signal);
-  const prepared = await node.prepareTransferOperation(to, amount);
+  return node.prepareTransferOperation(to, amount);
+}
+
+export async function sendPreparedTransfer(network, node, prepared, signal) {
+  assertPrivate(node);
   signal?.throwIfAborted();
   const tx = await node.submitPreparedTransferOperation(prepared);
   await network.confirmed(tx);
@@ -88,6 +97,7 @@ export async function htlc(network, kind, args, signal) {
   await readyValidator(node, signal);
   const payload = kind === 'lock' ? await lockPayload(node, args) : await settlementPayload(node, args, kind);
   const method = { lock: 'htlcLock', claim: 'htlcClaim', refund: 'htlcRefund' }[kind];
+  signal?.throwIfAborted();
   const { tx } = await node[method](payload);
   await network.confirmed(tx, { signal });
   return { tx };

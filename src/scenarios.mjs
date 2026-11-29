@@ -6,9 +6,9 @@ import { bigIntTo16ByteBuffer } from 'trac-msb/src/utils/amountSerialization.js'
 import { NETWORK_CAPABILITIES, NetworkResultCode } from 'trac-msb/src/utils/constants.js';
 import { generateUUID } from 'trac-msb/src/utils/helpers.js';
 import { normalizeMessageByOperationType } from 'trac-msb/src/utils/normalizers.js';
-import { checkEndpoints } from './endpoints.mjs';
 import { epochMissions } from './epoch-missions.mjs';
 import { htlcMissions } from './htlc-missions.mjs';
+import { privateEndpoints } from './mission-kit.mjs';
 import { amount, balance, checkBurn, fee, principal, rpcSuccess, snapshot } from './mission-checks.mjs';
 import { networkMissions } from './network-missions.mjs';
 import { performanceMissions } from './performance-missions.mjs';
@@ -71,8 +71,7 @@ async function insufficient(ctx) {
 }
 
 async function endpoints({ network, artifacts, signal }) {
-  const result = await checkEndpoints(network.primary, network.rpc,
-    { address: network.primary.wallet.address, ...artifacts, signal });
+  const result = await privateEndpoints(network, signal, artifacts);
   const mismatches = result.rows.filter(row => row.state === 'fail');
   return { ...result, ...(mismatches.length && { message: 'RPC mismatch at ' + mismatches.map(row => row.endpoint).join(', ') + '.' }) };
 }

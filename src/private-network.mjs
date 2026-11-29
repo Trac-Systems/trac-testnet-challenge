@@ -117,10 +117,7 @@ export class PrivateNetwork {
         schemaVersion: 1, configData: { difficulty: 100, discriminantBitSize: 1024 },
       });
       await this.sync('the private genesis epoch', async node => await node.getCurrentEpoch() !== null, { signal });
-      if (this.enableRpc) this.rpc = await startRpc(this.primary, { allowWrite: req => {
-        assertPrivate(this.primary);
-        return req.method === 'POST' && req.headers.authorization === 'Bearer ' + this.#rpcToken;
-      } });
+      if (this.enableRpc) this.rpc = await this.#openRpc();
       return this;
     } catch (error) {
       await this.close().catch(() => {});
@@ -130,6 +127,31 @@ export class PrivateNetwork {
 
   nodeDirectory(index) {
     return join(this.directory, index === 0 ? 'admin' : 'peer-' + index);
+  }
+
+  #openRpc() {
+    return startRpc(this.primary, { allowWrite: req => {
+      assertPrivate(this.primary);
+      return req.method === 'POST' && req.headers.authorization === 'Bearer ' + this.#rpcToken;
+    } });
+  }
+
+  async restartPeer(index, { signal } = {}) {
+    const previous = this.peer(index);
+    assertPrivate(previous);
+    signal?.throwIfAborted();
+    const length = previous.getConfirmedLength();
+    const wallet = previous.wallet;
+    if (index === 1 && this.rpc) {
+      await this.rpc.close();
+      this.rpc = null;
+    }
+    await previous.close();
+    const node = await this.openNode(this.nodeDirectory(index), this.identity, this.epochInterval, wallet, index);
+    this.nodes[index] = node;
+    if (index === 1 && this.enableRpc) this.rpc = await this.#openRpc();
+    await waitFor('the restarted peer to recover its signed length', () => node.getConfirmedLength() >= length, { signal });
+    return node;
   }
 
   async sync(label, check, options) {
