@@ -3,7 +3,7 @@ import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkEndpoints } from './endpoints.mjs';
 import { Findings } from './findings.mjs';
-import { autopilotBudget, Missions } from './missions.mjs';
+import { Missions } from './missions.mjs';
 import { testnetFaucet } from './mission-options.mjs';
 import { nodeStatus, startBetaReader, validatorStatus, walletStatus } from './node.mjs';
 import { panels } from './panels.mjs';
@@ -17,14 +17,14 @@ export class Lab {
   #tail = Promise.resolve();
   #closing = false;
 
-  constructor(data, mode, { gh, log = () => {} } = {}) {
+  constructor(data, mode, { gh, issueClient, log = () => {} } = {}) {
     this.data = data;
     this.mode = networkMode(mode);
     this.log = log;
     this.startedAt = new Date().toISOString();
     this.walletStore = new WalletStore(data);
-    this.findings = new Findings(data, gh);
-    this.missions = new Missions(data, this.findings);
+    this.findings = new Findings(data, gh, issueClient);
+    this.missions = new Missions(data, this.findings, log);
     this.whitelistQueue = join(data, 'whitelist-requests.json');
     this.network = null;
     this.reader = null;
@@ -36,6 +36,7 @@ export class Lab {
 
   async start() {
     await this.missions.load();
+    await this.findings.recoverAutomatic();
     const exists = await access(this.walletStore.path).then(() => true, error => {
       if (error.code === 'ENOENT') return false;
       throw error;
@@ -45,17 +46,19 @@ export class Lab {
   }
 
   async status() {
-    const [node, wallet, validator, findings] = await Promise.all([
+    const [node, wallet, validator, findings, issueUsage] = await Promise.all([
       nodeStatus(this.localNode, this.mode, this.rpc), walletStatus(this.localNode, this.address),
-      this.#validator(), this.findings.list(),
+      this.#validator(), this.findings.list(), this.findings.autoStatus(this.missions.settings.autoIssueDailyLimit),
     ]);
     const privateNetwork = this.#networkStatus();
     const active = this.missions.status();
     const missionList = this.missions.list();
+    const autopilot = this.missions.autopilotStatus();
+    const automaticIssues = { ...issueUsage, last: findings.find(finding => finding.automatic)?.automatic ?? null };
     return { running: !this.#closing, startedAt: this.startedAt, mode: this.mode, msb: '0.3.0-beta.5',
-      ...node, wallet, validator, privateNetwork, active,
+      ...node, wallet, validator, privateNetwork, active, autopilot, automaticIssues, missionSettings: this.missions.settings,
       panels: panels({ node, wallet, validator, privateNetwork, missions: missionList, results: this.missions.results,
-        findings, active, autopilotBudget }),
+        findings, active, autopilot, automaticIssues, autopilotBudget: this.missions.autopilotBudget() }),
     };
   }
 
@@ -175,22 +178,33 @@ export class Lab {
       case 'network_up': return this.#mutate(() => this.#up(args));
       case 'network_status': return this.#networkStatus();
       case 'network_down': return this.#exclusive(() => this.#down());
-      case 'missions_list': return { missions: this.missions.list(), results: this.missions.results };
+      case 'missions_list':
+      case 'mission_list': return { missions: this.missions.list(), results: this.missions.results.map(({ plugin, ...result }) =>
+        ({ ...result, ...(plugin && { plugin: { sha256: plugin.sha256 } }) })), autopilot: this.missions.autopilotStatus() };
+      case 'mission_show': return { ...this.missions.show(args.id), autopilot: this.missions.autopilotStatus() };
+      case 'mission_write': return this.#exclusive(async () =>
+        ({ ...await this.missions.write(args.id, args.source), autopilot: this.missions.autopilotStatus() }));
+      case 'mission_delete': return this.#exclusive(() => this.missions.plugins.delete(args.id));
+      case 'mission_settings':
+        return Object.keys(args).length ? this.#exclusive(() => this.missions.saveSettings(args)) : this.missions.settings;
       case 'performance_results': return this.missions.performanceResults(args.run);
       case 'performance_run':
         return this.#mutate(() => this.missions.start(this.#private(false), { ...args, id: undefined, focus: 'performance' }));
       case 'mission_run':
-        return this.#mutate(() => {
+        return this.#exclusive(() => {
+          if (this.#closing) throw new Error('The Lab is stopping.');
           if (typeof args.id !== 'string') throw new Error('Choose a listed mission.');
-          return this.missions.start(this.#private(false), args);
+          const network = this.#private(false);
+          return this.missions.active ? this.missions.queuePlugin(args) : this.missions.start(network, args);
         });
       case 'autopilot': return this.#mutate(async () => {
         if (!this.network) await this.#up({});
-        return this.missions.start(this.#private(false), { ...args, id: undefined });
+        return this.missions.start(this.#private(false), { ...args, id: undefined }, { autopilot: true });
       });
       case 'mission_stop': return this.missions.stop();
       case 'findings': return { items: await this.findings.list() };
-      case 'finding_create': return this.#exclusive(() => this.findings.create(args));
+      case 'finding_create': return this.#exclusive(() => this.findings.create(args,
+        { customMission: this.missions.plugins.entries.get(args.repro?.mission)?.id }));
       case 'finding_show': return this.findings.show(args.fingerprint);
       case 'finding_file': return this.#exclusive(() => this.findings.submit(args, 'issue'));
       case 'finding_report_private': return this.#exclusive(() => this.findings.submit(args, 'private'));
@@ -212,6 +226,7 @@ export class Lab {
         else await this.reader?.close();
       } finally {
         this.reader = null;
+        await this.findings.close();
       }
     });
   }

@@ -18,6 +18,7 @@ const usage = `MSB Beta Lab
   lab network up [PEER_COUNT] | down | status
   lab validator status | request-whitelist | join [PEER] | leave [PEER]
   lab mission list | run ID [JSON_OPTIONS] [--long] | stop | autopilot [JSON_OPTIONS] [--long]
+  lab mission write ID PATH | show ID | delete ID | settings [JSON_OPTIONS]
   lab performance run [JSON_OPTIONS] [--long] | results [RUN_ID]
   lab findings list | create JSON | show FINGERPRINT | repro FINGERPRINT
   lab findings file FINGERPRINT [--confirm] | report-private FINGERPRINT [--confirm]
@@ -167,7 +168,13 @@ async function command(input) {
       { peer: arg === undefined ? undefined : Number(arg) });
   }
   if (group === 'mission') {
-    if (action === 'list') return call('missions_list');
+    if (action === 'list') return call('mission_list');
+    if (action === 'write') {
+      if (!arg || !more) throw new Error('Enter the mission ID and ES module path.');
+      return call('mission_write', { id: arg, source: await readFile(more, 'utf8') });
+    }
+    if (action === 'show' || action === 'delete') return call('mission_' + action, { id: arg });
+    if (action === 'settings') return call('mission_settings', json(arg));
     if (action === 'run') return call('mission_run', { ...json(more), ...(options.long && { long: true }), id: arg });
     if (action === 'stop') return call('mission_stop');
     if (action === 'autopilot') return call('autopilot', { ...json(arg), ...(options.long && { long: true }) });

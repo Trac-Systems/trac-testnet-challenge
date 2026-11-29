@@ -28,7 +28,7 @@ function validatorPanel(validator, wallet, network) {
     ...(action && { action: { args: {}, primary: true, ...action } }) };
 }
 
-export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active, autopilotBudget }) {
+export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active, autopilot, automaticIssues, autopilotBudget }) {
   const online = Boolean(node.rpc);
   const checks = testAreas.map(([id, label]) => {
     const entries = missions.filter(mission => mission.area === id);
@@ -69,6 +69,15 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     item('Beta admin address', node.reader.balance?.address, { mono: true, short: true, copy: Boolean(node.reader.balance) }),
     item('Beta admin confirmed balance', node.reader.balance && tnk(BigInt(node.reader.balance.balance)) + ' TNK'),
   ] : [];
+  const autopilotItems = autopilot ? [
+    item('Phase', { 'built-ins': 'Built-in checks', explore: 'Explore', finished: 'Finished' }[autopilot.phase]),
+    item('Explore rounds', autopilot.rounds),
+    item('Remaining time', autopilot.remainingSeconds + ' s'),
+    item('Remaining TNK', autopilot.remainingTnk + ' TNK'),
+    ...testAreas.map(([area, label]) => item(label, autopilot.coverage[area])),
+    ...(autopilot.next ? [item('Next functional check', autopilot.next.instruction),
+      item('Suggested area', testAreas.find(([area]) => area === autopilot.next.suggestedAreas[0])?.[1])] : []),
+  ] : [];
 
   return {
     node: { lead: nodeLead, items: nodeItems, more: { tab: 'node', label: 'Node details' } },
@@ -92,14 +101,19 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
         : { label: 'Run autopilot', to: 'tool', tool: 'lab_autopilot',
           money: { field: 'tnk', unit: 'TNK', text: 'Autopilot spends up to {tnk} TNK of private Lab coins and starts the private network if needed.' } },
       ...(active && { meter: {
-        label: 'Running: ' + active.mission, value: Math.max(0, Math.min(active.seconds, Math.floor((Date.now() - Date.parse(active.startedAt)) / 1000))) + ' s',
+        label: active.mission ? 'Running: ' + active.mission : 'Explore · waiting for a custom mission',
+        value: Math.max(0, Math.min(active.seconds, Math.floor((Date.now() - Date.parse(active.startedAt)) / 1000))) + ' s',
         caption: active.seconds + ' s budget', ratio: Math.max(0, Math.min(1, (Date.now() - Date.parse(active.startedAt)) / (active.seconds * 1000))),
       } }),
     },
     private: { lead: { value: privateNetwork.running ? 'Running' : 'Not started' }, items: [item('Nodes', privateNetwork.nodes)] },
+    missionProgress: { items: [...autopilotItems, ...(automaticIssues ? [
+      item('Automatic issue usage today', automaticIssues.used + ' / ' + automaticIssues.limit),
+      ...(automaticIssues.last ? [item('Latest automatic issue status', automaticIssues.last.message)] : []),
+    ] : [])] },
     missions: { items: missions.map(mission => ({ id: mission.id, title: mission.label, text: mission.id, badge: mission.state })) },
     drafts: { items: findings.filter(finding => !finding.url).map(finding => ({
-      id: finding.fingerprint, title: finding.title, text: finding.security ? 'Private report' : 'Issue draft',
+      id: finding.fingerprint, title: finding.title, text: finding.security ? 'Private report' : finding.automatic?.message ?? 'Issue draft',
     })), empty: 'No findings to file.' },
     filed: { items: findings.filter(finding => finding.url).map(finding => ({
       id: finding.fingerprint, title: finding.title, text: finding.security ? 'Reported privately' : finding.url,

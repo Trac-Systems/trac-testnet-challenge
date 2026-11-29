@@ -108,7 +108,10 @@
     ],
     "files": [],
     "processes": [
-      "gh"
+      "gh",
+      "sandbox-exec",
+      "bwrap",
+      "ps"
     ],
     "installScripts": [
       "trac-msb",
@@ -188,6 +191,14 @@
       "tab": "missions",
       "source": {
         "status": "panels.missions"
+      }
+    },
+    {
+      "type": "kv",
+      "title": "Autopilot progress",
+      "tab": "missions",
+      "source": {
+        "status": "panels.missionProgress"
       }
     },
     {

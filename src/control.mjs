@@ -62,7 +62,7 @@ async function readBody(req) {
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 32_768) throw new Error('The control request is too large.');
+    if (size > 100_000) throw new Error('The control request is too large.');
     chunks.push(chunk);
   }
   try {
@@ -82,7 +82,7 @@ function authorized(req, token) {
   return got.length === token.length && timingSafeEqual(got, token);
 }
 
-export async function serve(data, mode, { gh, installSignals = true, hardExit = code => process.exit(code) } = {}) {
+export async function serve(data, mode, { gh, issueClient, installSignals = true, hardExit = code => process.exit(code) } = {}) {
   networkMode(mode);
   await privateDir(data);
   await claim(data);
@@ -92,7 +92,7 @@ export async function serve(data, mode, { gh, installSignals = true, hardExit = 
     pendingLog = pendingLog.then(() => appendFile(logPath(data), new Date().toISOString() + ' ' + message + '\n', { mode: 0o600 }))
       .catch(() => {});
   };
-  const lab = new Lab(data, mode, { gh, log });
+  const lab = new Lab(data, mode, { gh, issueClient, log });
   const bearer = Buffer.from('Bearer ' + token);
   const lifecycle = new AbortController();
   let closing;
