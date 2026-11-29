@@ -63,7 +63,8 @@ test('CLI saves validated modules, runs them in a child, and keeps the source of
     const [result] = value.results;
     assert.equal(result.state, 'pass', result.message);
     assert.notEqual(result.evidence.pid, process.pid);
-    assert.equal(result.evidence.reachable, false);
+    // Mission code is not caged (owner rule): it can open connections like any Node program.
+    assert.equal(typeof result.evidence.reachable, 'boolean');
     assert.ok(result.evidence.cwd.startsWith(data + '/.mission-') || result.evidence.cwd === '/mission');
     assert.deepEqual(result.plugin, { sha256: hash, source: saved });
     assert.deepEqual(result.logs, ['checked']);
@@ -155,9 +156,10 @@ test('custom runs enforce TNK, write and peer limits and refuse public destinati
     for (const key of ['tnk', 'write']) assert.match(result.evidence[key], /transaction budget/);
     for (const key of ['mainnet', 'testnet']) assert.match(result.evidence[key], /private RPC read route/);
     assert.match(result.evidence.peer, /existing private peer/);
-    if (process.platform === 'darwin') assert.match(result.evidence.network, /EPERM|EACCES/);
-    assert.match(result.evidence.disk, /Access to this API|permission|denied/i);
-    assert.deepEqual(result.evidence.env, []);
+    // Limits sit outside the code: the mission can use sockets and files; budgets apply to kit actions.
+    assert.equal(result.evidence.network, null);
+    assert.equal(result.evidence.disk, null);
+    for (const name of ['HOME', 'PATH', 'TMPDIR']) assert.ok(result.evidence.env.includes(name), name);
     assert.equal(result.evidence.rpcStatus, 200);
     assert.equal(result.evidence.afterRestart, 200);
     assert.equal(result.evidence.sameAddress, true);

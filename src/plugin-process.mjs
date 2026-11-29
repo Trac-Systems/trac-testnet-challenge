@@ -1,38 +1,20 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFile, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const maxMessage = 32_768;
-const heapMiB = 48;
-const rssKiB = 192 * 1024;
+const maxMessage = 1024 * 1024;
+const maxActions = 100_000;
+const heapMiB = 4096;
+const rssKiB = 6 * 1024 * 1024;
+const labModules = new URL('../node_modules', import.meta.url);
 const runner = new URL('./plugin-runner.mjs', import.meta.url);
 
-function sandbox(directory, node, mode) {
-  const options = path => ['--permission', '--allow-fs-read=' + path + '/', '--max-old-space-size=' + heapMiB,
-    '--max-semi-space-size=4', '--openssl-config=/dev/null', path + '/runner.mjs', mode];
-  if (process.platform === 'darwin') {
-    const profile = `(version 1)
-      (deny default)
-      (allow process-exec (literal (param "node")))
-      (allow sysctl-read)
-      (allow file-read-metadata)
-      (allow file-read-data (literal "/") (literal (param "node")) (subpath (param "work"))
-        (subpath "/System/Library") (subpath "/usr/lib") (literal "/dev/null") (literal "/dev/urandom"))
-      (allow file-read-data file-map-executable
-        (require-all
-          (require-any (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/opt")
-            (subpath "/usr/local/Cellar") (subpath "/usr/local/opt"))
-          (regex #"[.]dylib$")))`;
-    return ['/usr/bin/sandbox-exec', ['-p', profile, '-D', 'node=' + node, '-D', 'work=' + directory, node, ...options(directory)]];
-  }
-  if (process.platform === 'linux') {
-    return ['bwrap', ['--unshare-all', '--die-with-parent', '--clearenv',
-      '--ro-bind', node, '/lab-node', '--ro-bind', directory, '/mission', '--ro-bind', '/usr', '/usr',
-      '--ro-bind-try', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64', '--dev', '/dev', '--proc', '/proc',
-      '--chdir', '/mission', '/lab-node', ...options('/mission')]];
-  }
-  throw new Error('Custom missions require a supported process sandbox.');
+// Owner rule: mission code is the agent's own code and is not caged. It runs as a normal Node process with the Lab's
+// packages (trac-msb, trac-wallet, ...) and the network. The Lab enforces only outside limits: wall-clock time, memory,
+// its own temp folder, and the TNK / write / peer budgets on every kit action (private network only).
+function command(directory, node, mode) {
+  return [node, ['--max-old-space-size=' + heapMiB, join(directory, 'runner.mjs'), mode]];
 }
 
 function messageLine(message) {
@@ -47,19 +29,21 @@ export async function runPlugin(data, source, { signal, dispatch } = {}) {
   const directory = await mkdtemp(join(await realpath(data), '.mission-'));
   try {
     await Promise.all([copyFile(runner, join(directory, 'runner.mjs')),
-      writeFile(join(directory, 'mission.mjs'), source, { mode: 0o600 })]);
+      writeFile(join(directory, 'mission.mjs'), source, { mode: 0o600 }),
+      symlink(await realpath(labModules), join(directory, 'node_modules'), 'dir')]);
     signal.throwIfAborted();
-    const [command, args] = sandbox(directory, await realpath(process.execPath), mode);
-    return await runChild(command, args, directory, signal, dispatch);
+    const [file, args] = command(directory, await realpath(process.execPath), mode);
+    return await runChild(file, args, directory, signal, dispatch);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 }
 
 async function runChild(command, args, directory, signal, dispatch) {
-  const child = spawn(command, args, { cwd: directory, env: {}, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const env = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? directory, TMPDIR: directory };
+  const child = spawn(command, args, { cwd: directory, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const closed = new Promise(resolve => child.once('close', (...status) => resolve(status)));
-  // A process-group kill also covers the Linux namespace launcher and its child.
+  // A process-group stop also covers programs the mission started.
   const kill = () => {
     if (child.pid === undefined) return;
     try { process.kill(-child.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
@@ -107,7 +91,7 @@ async function runChild(command, args, directory, signal, dispatch) {
         terminal = request;
         return;
       }
-      if (!dispatch || ++calls > 512 || request.id !== calls || typeof request.action !== 'string' || !Array.isArray(request.args)) {
+      if (!dispatch || ++calls > maxActions || request.id !== calls || typeof request.action !== 'string' || !Array.isArray(request.args)) {
         throw new Error('Invalid mission IPC action or action limit reached.');
       }
       const { id } = request;
@@ -129,10 +113,9 @@ async function runChild(command, args, directory, signal, dispatch) {
       throw new Error('The plugin reached its memory limit.');
     }
     if (terminal?.type === 'error') throw new Error(terminal.message);
-    if (code !== 0 || terminal?.type !== 'done') throw new Error('The sandboxed plugin process exited before returning a result.');
+    if (code !== 0 || terminal?.type !== 'done') throw new Error('The mission process exited before returning a result.');
     return terminal.value;
   } catch (cause) {
-    if (cause.code === 'ENOENT') throw new Error('The system plugin sandbox is unavailable.');
     throw cause;
   } finally {
     clearInterval(memory);

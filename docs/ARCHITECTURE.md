@@ -15,7 +15,7 @@ lab daemon (Node >= 22.13, one per data folder)
  │        (trac-wallet keypair file in {data}/node/keypair.json, encrypted with LAB_WALLET_PASSWORD when set)
  │        + its RPC server on 127.0.0.1 (MSB's own rpc/, so every HTTP endpoint is tested against the tester's node)
  ├─ missions runner: built-in scenarios and custom functional checks with budgets and rate caps
- │   └─ sandboxed child Node process per custom mission, with private actions over IPC
+ │   └─ child Node process per custom mission (agent-written code, not caged), with Lab actions over IPC
  ├─ private network: on demand, N in-process/child MSB nodes on network `development` with overrides
  │        (own bootstrap = admin node's writer key, own channel, local hyperdht testnet as dhtBootstrap) —
  │        same approach as MSB's tests/helpers/StateNetworkFactory.js and integration tests
@@ -70,8 +70,11 @@ The Performance cell shows the latest result for each check and capacity points 
 ### Custom missions and Explore
 
 Custom ES modules live in `{data}/missions/custom/<id>.mjs`. The Lab checks `meta` and `async run(kit)` in a
-sandboxed child before saving. Each run uses its own temporary working directory, a V8 heap limit, a resident-memory
-monitor, and a wall-clock limit. macOS uses `sandbox-exec`. Linux requires Bubblewrap and working namespaces.
+child process before saving. Mission code is the tester's agent's own code and is deliberately not caged: it runs as a
+normal Node process with the Lab's packages (`import 'trac-msb/...'` works), sockets and files, so it can find real
+bugs. The limits sit outside the code: each run gets its own temporary working directory (removed afterwards), a 4 GiB
+V8 heap limit, a 6 GiB resident-memory monitor and a wall-clock limit, and every kit action passes the daemon's TNK,
+write, peer and private-network checks.
 The daemon dispatches the kit's allow-listed actions over IPC. Each plugin can open a disposable loopback fixture.
 The daemon uses private-network identity checks, opaque prepared transfer handles, a submission rate limit, and the
 declared TNK, write, and peer limits. Each custom result retains the exact source and its SHA-256 hash.

@@ -6,7 +6,6 @@ const send = process.stdout.write.bind(process.stdout);
 const exit = process.exit.bind(process);
 const reply = createInterface({ input: process.stdin });
 const write = message => send(stringify(message) + '\n');
-for (const level of ['log', 'info', 'debug', 'warn', 'error']) console[level] = () => {};
 
 let tail = Promise.resolve();
 let nextId = 0;
@@ -31,6 +30,7 @@ const request = (action, ...args) => {
   return next;
 };
 
+for (const level of ['log', 'info', 'debug', 'warn', 'error']) console[level] = () => {};
 try {
   const plugin = await import('./mission.mjs');
   if (!types.isAsyncFunction(plugin.run)) throw new Error('Export an async run(kit) function.');
@@ -45,6 +45,10 @@ try {
       rpc: Object.freeze({ get: path => request('rpcGet', path) }),
       resultCodes: await request('resultCodes'),
     });
+    // stdout carries the Lab protocol, so console output goes to the mission log instead.
+    for (const level of ['log', 'info', 'debug', 'warn', 'error']) {
+      console[level] = (...args) => { kit.log(args.map(value => typeof value === 'string' ? value : stringify(value)).join(' ')).catch(() => {}); };
+    }
     const value = await plugin.run(kit);
     await tail;
     write({ type: 'done', value });
