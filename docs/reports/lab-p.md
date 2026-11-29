@@ -7,7 +7,7 @@ The measurements use MSB 0.3.0-beta.4, Node 22.23.1 and an Apple M5 Max. Each ch
 ```sh
 mkdir -p .tmp
 data=$(mktemp -d "$PWD/.tmp/performance.XXXXXX")
-export TRAC_HUB_HOME="$data"
+export AGENT_HUB_HOME="$data"
 node bin/lab.mjs start --data "$data"
 node bin/lab.mjs performance run --data "$data"
 ```

@@ -68,7 +68,7 @@
       "--data",
       "{data}"
     ],
-    "startsHarness": false
+    "startsApp": false
   },
   "skill": "SKILL.md",
   "secrets": [

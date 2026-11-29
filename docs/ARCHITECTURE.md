@@ -1,6 +1,6 @@
 # MSB Beta Lab — architecture (draft 2026-11-28)
 
-A harness (trac-harness.json, works standalone and in Trac Hub) that installs and runs ONE real MSB node on the beta
+An app (agenthub.json, works standalone and in AgentHub) that installs and runs ONE real MSB node on the beta
 testnet with the tester's own wallet and testnet TNK, and uses it for everything: transactions, the new beta features,
 subnets, and validating. Heavy and destructive tests run on a private local network. Findings go to
 Trac-Systems/main_settlement_bus issues (security findings: private vulnerability report).
@@ -95,7 +95,7 @@ mission_run, mission_stop, autopilot (focus, load, budget), performance_run, per
 network_up, network_down, network_status, findings,
 finding_show, finding_file (issue), finding_report_private, repro.
 
-## Panels (generic hub panel types; see trac-hub page/API.md)
+## Panels (generic hub panel types; see agent-hub page/API.md)
 
 Overview: kv Node, kv Wallet, status Validator, checks Test areas, form Autopilot. Tabs: Node, Missions, Findings.
 
