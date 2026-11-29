@@ -44,6 +44,7 @@ test('private feature tests check transfers, HTLCs, epochs, RPC, subnets and rep
     await deniedWrite.body.cancel();
 
     const client = new Client({ name: 'lab-integration', version: '1.0.0' });
+    await call('mission_settings', { explore: false });
     await client.connect(new StdioClientTransport({
       command: process.execPath, args: [cliPath, 'mcp', '--data', data],
     }));

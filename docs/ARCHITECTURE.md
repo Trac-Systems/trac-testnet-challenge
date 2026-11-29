@@ -1,9 +1,8 @@
 # MSB Beta Lab — architecture (draft 2026-11-28)
 
-An app (agenthub.json, works standalone and in AgentHub) that installs and runs ONE real MSB node on the beta
-testnet with the tester's own wallet and testnet TNK, and uses it for everything: transactions, the new beta features,
-subnets, and validating. Heavy and destructive tests run on a private local network. Findings go to
-Trac-Systems/main_settlement_bus issues (security findings: private vulnerability report).
+The Lab runs standalone or in AgentHub. It reads public beta state with a walletless MSB node and runs functional
+missions on private loopback networks. Public findings can go to Trac-Systems/main_settlement_bus issues.
+Security findings use the private GitHub reporting workflow.
 
 Target: MSB v0.3.0-beta.5 (testnet channel `2222trac2network2msb2testnet2222`, bootstrap c184f4ad…; beta.3 nodes on the
 same network are compatible: same channel, bootstrap and wire format).
@@ -15,7 +14,8 @@ lab daemon (Node >= 22.13, one per data folder)
  ├─ node: MainSettlementBus (trac-msb at the beta tag, by full commit) embedded as a library, with the tester's wallet
  │        (trac-wallet keypair file in {data}/node/keypair.json, encrypted with LAB_WALLET_PASSWORD when set)
  │        + its RPC server on 127.0.0.1 (MSB's own rpc/, so every HTTP endpoint is tested against the tester's node)
- ├─ missions runner: missions = small scripted scenarios with a pass rule, budgets and rate caps
+ ├─ missions runner: built-in scenarios and custom functional checks with budgets and rate caps
+ │   └─ sandboxed child Node process per custom mission, with private actions over IPC
  ├─ private network: on demand, N in-process/child MSB nodes on network `development` with overrides
  │        (own bootstrap = admin node's writer key, own channel, local hyperdht testnet as dhtBootstrap) —
  │        same approach as MSB's tests/helpers/StateNetworkFactory.js and integration tests
@@ -36,8 +36,7 @@ The interactive console stays available for humans (`lab console`).
 1. Install (through the hub or standalone) → wallet created or imported → address shown.
 2. Fund: faucet (https://faucet.trac.network, no wallet needed) → balance visible.
 3. Node syncs on the beta testnet → "Synced".
-4. Missions start (autopilot or individually). All mission writes use the private Lab network. Subnet coverage
-   uses the local trac-peer beta checkout during development. The release will pin a GitHub commit from its beta branch.
+4. Missions start through autopilot or individually. All mission writes use private Lab networks.
 5. Validating (optional, one part): whitelist request (OPEN OWNER QUESTION — default: the Lab files a request with the
    node address to a queue the testnet admin approves in batches) → become validator (0.03 TNK fee + 0.3 TNK stake) →
    health (stake, fees earned, epochs signed; downgraded/banned with the plain reason).
@@ -68,6 +67,26 @@ sustained transfers. Each node runs in its own process for the sustained check s
 `lab_performance_results` returns budgets, results and the first offered rate that crosses a limit.
 The Performance cell shows the latest result for each check and capacity points from the latest ramp.
 
+### Custom missions and Explore
+
+Custom ES modules live in `{data}/missions/custom/<id>.mjs`. The Lab checks `meta` and `async run(kit)` in a
+sandboxed child before saving. Each run uses its own temporary working directory, a V8 heap limit, a resident-memory
+monitor, and a wall-clock limit. macOS uses `sandbox-exec`. Linux requires Bubblewrap and working namespaces.
+The daemon dispatches the kit's allow-listed actions over IPC. Each plugin can open a disposable loopback fixture.
+The daemon uses private-network identity checks, opaque prepared transfer handles, a submission rate limit, and the
+declared TNK, write, and peer limits. Each custom result retains the exact source and its SHA-256 hash.
+
+Autopilot runs the selected built-ins first. With Explore enabled, it then waits for the tester or coding agent to
+review findings, write a functional check in a low-coverage area, and run it. The same autopilot time and TNK budget
+continues across rounds. Status and the Missions tab show completed rounds, coverage, and the remaining budget.
+Persistent mission settings control Explore, the maximum TNK per custom run, and the automatic issue limit.
+
+Public reports with reproduction steps from Explore automatically queue for filing through the tester's GitHub CLI
+login. The Lab searches open and closed issues for the fingerprint marker in the body. Existing matches are linked.
+By default a Lab data directory can create three new issues per UTC day. The Lab persists reservations before issue
+creation so an interrupted request still counts. Missing authentication, a reached limit, or a filing error leaves
+the finding as a draft with its status. Manual filings and private reports retain their confirmation flow.
+
 ### Public beta reader
 
 The current public beta mode uses a fresh store and MSB's beta discovery configuration. It opens the node without a
@@ -81,17 +100,18 @@ The pinned MSB OpenAPI lists a public mainnet RPC. The beta reader reports the e
 
 - Network allow-list: beta testnet and the private network only. Mainnet and the Trac mainnet indexers are refused in the
   tools (network id + bootstrap check before any write).
-- Testnet rate caps per node (tx/s and per-day budget); heavy/destructive missions refuse to run on the testnet.
+- Public beta sessions serve reads. Private Lab sessions enforce mission submission rates.
 - Budgets: time and TNK per autopilot run; money-moving tools (transfer, validator, HTLC lock) declared as moneyTools.
-- Findings: no finding without a repro; fingerprint dedupe against open issues; autopilot only drafts; filing needs the
-  tester's OK; security-class findings only via private vulnerability reporting.
+- Findings require reproduction steps. Explore files eligible public findings automatically. Security-class findings
+  use the private reporting workflow.
 - Filing uses the tester's own `gh` login (no shared token).
 
 ## MCP tools (lab_*)
 
 status, wallet (address/balance, never secrets), faucet_link, node_status, validator_status, validator_request_whitelist,
-validator_join, validator_leave, transfer, htlc_lock, htlc_claim, htlc_refund, epochs, endpoints_check, missions_list,
-mission_run, mission_stop, autopilot (focus, load, budget), performance_run, performance_results,
+validator_join, validator_leave, transfer, htlc_lock, htlc_claim, htlc_refund, epochs, endpoints_check, mission_list,
+mission_write, mission_run, mission_show, mission_delete, mission_settings, mission_stop, autopilot (focus, load, budget),
+performance_run, performance_results,
 network_up, network_down, network_status, findings,
 finding_show, finding_file (issue), finding_report_private, repro.
 

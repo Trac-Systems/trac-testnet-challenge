@@ -41,6 +41,9 @@ test('MCP exposes Lab tools with schemas and keeps submission confirmation out o
   await client.connect(clientTransport);
   const { tools } = await client.listTools();
   assert.ok(tools.some(tool => tool.name === 'lab_htlc_lock'));
+  for (const name of ['list', 'write', 'run', 'show', 'delete', 'settings']) {
+    assert.ok(tools.some(tool => tool.name === 'lab_mission_' + name));
+  }
   const performance = tools.find(tool => tool.name === 'lab_performance_run');
   assert.deepEqual(performance.inputSchema.properties.long, { type: 'boolean' });
   assert.ok(tools.find(tool => tool.name === 'lab_performance_results').annotations.readOnlyHint);
