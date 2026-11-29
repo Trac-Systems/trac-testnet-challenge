@@ -1,0 +1,216 @@
+{
+  "spec": 1,
+  "id": "msb-beta-lab",
+  "name": "MSB Beta Lab",
+  "version": "0.1.0",
+  "description": "Run MSB beta checks on a private network and inspect public beta state with a reader.",
+  "toolPrefix": "lab",
+  "source": {
+    "type": "github",
+    "repo": "Trac-Systems/msb-beta-lab",
+    "tag": "v0.1.0-placeholder",
+    "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
+  },
+  "runtime": {
+    "node": ">=22.13.0",
+    "install": "npm-ci"
+  },
+  "paths": {
+    "data": "{home}/.msb-beta-lab"
+  },
+  "run": {
+    "start": {
+      "argv": [
+        "{node}",
+        "{app}/bin/lab.mjs",
+        "start",
+        "--foreground",
+        "--data",
+        "{data}"
+      ],
+      "mode": "foreground"
+    },
+    "stop": {
+      "argv": [
+        "{node}",
+        "{app}/bin/lab.mjs",
+        "stop",
+        "--data",
+        "{data}"
+      ]
+    },
+    "status": {
+      "argv": [
+        "{node}",
+        "{app}/bin/lab.mjs",
+        "status",
+        "--json",
+        "--data",
+        "{data}"
+      ],
+      "json": true,
+      "running": "running"
+    },
+    "logs": {
+      "argv": [
+        "{node}",
+        "{app}/bin/lab.mjs",
+        "logs",
+        "--data",
+        "{data}"
+      ]
+    }
+  },
+  "mcp": {
+    "transport": "stdio",
+    "argv": [
+      "{node}",
+      "{app}/bin/lab.mjs",
+      "mcp",
+      "--data",
+      "{data}"
+    ],
+    "startsApp": false
+  },
+  "skill": "SKILL.md",
+  "secrets": [
+    {
+      "env": "LAB_WALLET_PASSWORD",
+      "label": "Wallet password",
+      "required": false
+    }
+  ],
+  "permissions": {
+    "network": [
+      "localhost",
+      "p2p",
+      "116.202.214.149",
+      "157.180.12.214",
+      "node1.hyperdht.org",
+      "node2.hyperdht.org",
+      "node3.hyperdht.org",
+      "api.github.com",
+      "github.com"
+    ],
+    "money": true,
+    "moneyTools": [
+      "network_up",
+      "validator_join",
+      "validator_leave",
+      "become_validator",
+      "unstake",
+      "transfer",
+      "htlc_lock",
+      "htlc_claim",
+      "htlc_refund",
+      "mission_run",
+      "performance_run",
+      "autopilot",
+      "repro"
+    ],
+    "files": [],
+    "processes": [
+      "gh"
+    ],
+    "installScripts": [
+      "trac-msb",
+      "protobufjs"
+    ]
+  },
+  "tabs": [
+    {
+      "id": "node",
+      "label": "Node"
+    },
+    {
+      "id": "missions",
+      "label": "Missions"
+    },
+    {
+      "id": "findings",
+      "label": "Findings"
+    }
+  ],
+  "panels": [
+    {
+      "type": "kv",
+      "title": "Node",
+      "source": {
+        "status": "panels.node"
+      }
+    },
+    {
+      "type": "kv",
+      "title": "Wallet",
+      "source": {
+        "status": "panels.wallet"
+      }
+    },
+    {
+      "type": "status",
+      "title": "Validator",
+      "source": {
+        "status": "panels.validator"
+      }
+    },
+    {
+      "type": "checks",
+      "title": "Test areas",
+      "source": {
+        "status": "panels.checks"
+      }
+    },
+    {
+      "type": "form",
+      "title": "Autopilot",
+      "wide": true,
+      "source": {
+        "status": "panels.autopilot"
+      }
+    },
+    {
+      "type": "kv",
+      "title": "Your node",
+      "tab": "node",
+      "source": {
+        "status": "panels.nodeDetail"
+      }
+    },
+    {
+      "type": "kv",
+      "title": "Private network",
+      "tab": "missions",
+      "source": {
+        "status": "panels.private"
+      }
+    },
+    {
+      "type": "list",
+      "title": "Missions",
+      "tab": "missions",
+      "source": {
+        "status": "panels.missions"
+      }
+    },
+    {
+      "type": "list",
+      "title": "To file",
+      "tab": "findings",
+      "source": {
+        "status": "panels.drafts"
+      }
+    },
+    {
+      "type": "list",
+      "title": "Filed",
+      "tab": "findings",
+      "source": {
+        "status": "panels.filed"
+      }
+    }
+  ],
+  "publisher": {
+    "name": "Trac Systems"
+  },
+  "homepage": "https://github.com/Trac-Systems/msb-beta-lab"
+}
