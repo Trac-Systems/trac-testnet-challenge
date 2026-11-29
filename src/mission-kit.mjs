@@ -65,12 +65,30 @@ export function pluginKit(data, scenario, { signal, spend, report, logs }) {
 
   async function escrow(kind, args) {
     const node = peer(args.from);
-    const { from, amount, claimAddress, refundAddress, hashLock, refundEpoch, appFee, feeRecipient, lockId, preimage } = args;
-    let units = node.handleGetFee();
-    if (kind === 'lock') units += amountInUnits(amount) + amountInUnits(appFee ?? '0', { allowZero: true });
+    const { from, amount, claimAddress, refundAddress, hashLock, refundEpoch, appFee, feeRecipient, lockId, preimage,
+      metadata, cosigners = [] } = args;
+    let units = 0n;
+    let signedMetadata;
+    let wallets;
+    if (kind === 'lock') {
+      units = node.handleGetFee() + amountInUnits(amount) + amountInUnits(appFee ?? '0', { allowZero: true });
+      if (metadata !== undefined) {
+        if (typeof metadata !== 'string' || !/^(?:[a-f0-9]{2}){1,1024}$/i.test(metadata)) {
+          throw new Error('Enter between 1 and 1,024 bytes of hexadecimal metadata.');
+        }
+        signedMetadata = Buffer.from(metadata, 'hex');
+      }
+      if (!Array.isArray(cosigners) || cosigners.length >= scenario.peers) {
+        throw new Error('Choose other funded peers as cosigners.');
+      }
+      wallets = cosigners.map(index => peer(index).wallet);
+      if (wallets.includes(node.wallet) || new Set(wallets).size !== wallets.length) {
+        throw new Error('Choose distinct cosigners other than the sender.');
+      }
+    }
     await spend(units);
     return htlc(requireNetwork(), kind, { from, amount, claimAddress, refundAddress, hashLock, refundEpoch,
-      appFee, feeRecipient, lockId, preimage }, signal);
+      appFee, feeRecipient, lockId, preimage, metadata: signedMetadata, cosigners: wallets }, signal);
   }
 
   const actions = new Map(Object.entries({
