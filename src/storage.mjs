@@ -92,9 +92,10 @@ async function migrateData(legacy, current, recovery, warn) {
 
 export async function dataPath(path) {
   const configured = path ?? (process.env.CHALLENGE_DATA || process.env.LAB_DATA);
-  if (configured) return resolve(configured);
   const home = homedir();
   const current = join(home, '.trac-testnet-challenge');
+  // AgentHub passes the default folder explicitly; it still gets the one-time move from the old Lab folder.
+  if (configured && resolve(configured) !== current) return resolve(configured);
   const legacy = join(home, '.msb-beta-lab');
   const warn = message => process.stderr.write(message.replace(/[\r\n]+/g, ' ') + '\n');
   for (let attempt = 0; ; attempt++) {

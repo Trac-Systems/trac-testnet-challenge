@@ -49,6 +49,17 @@ test('default commands migrate wallet bytes and leave a working legacy symlink',
   assert.deepEqual(await readdir(current), ['node']);
 });
 
+test('AgentHub passing the default folder explicitly still migrates the old Lab folder', async t => {
+  const { legacy, current, cli } = await fixture(t);
+  const bytes = Buffer.from([1, 2, 3, 254]);
+  await mkdir(join(legacy, 'node'));
+  await writeFile(join(legacy, 'node', 'keypair.json'), bytes);
+  const { stdout } = await cli(['status', '--json', '--data', current]);
+  assert.deepEqual(JSON.parse(stdout), { running: false });
+  assert.equal(await readlink(legacy), current);
+  assert.deepEqual(await readFile(join(current, 'node', 'keypair.json')), bytes);
+});
+
 test('two distinct default folders select the new data and warn once per command', async t => {
   const { legacy, current, cli } = await fixture(t);
   await mkdir(current);
