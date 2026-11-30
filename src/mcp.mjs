@@ -16,6 +16,7 @@ const toolPrefix = 'challenge_';
 const specs = [
   ['status', 'Read the Challenge status.', {}, [], 'read'],
   ['wallet', 'Read the wallet address and confirmed balance.', {}, [], 'read'],
+  ['wallet_create', 'Create a Challenge wallet and connect it in a public testnet setup session.', {}, []],
   ['faucet_link', 'Check how this Challenge session is funded.', {}, [], 'read'],
   ['node_status', 'Read MSB replication and node status.', {}, [], 'read'],
   ['validator_status', 'Read the wallet’s validator role.', {}, [], 'read'],

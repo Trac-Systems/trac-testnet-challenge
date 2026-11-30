@@ -84,7 +84,7 @@ async function start(data, mode, options, call) {
   if (current.running) {
     if (current.mode !== mode) throw new Error('Stop the running Challenge before switching networks.');
     if (mode === 'testnet' && (readOnly && current.testnetSession !== 'reader' ||
-        !readOnly && current.testnetSession === 'reader' && current.wallet.address ||
+        !readOnly && current.testnetSession === 'reader' ||
         tnkBudget !== undefined && tnkBudget !== current.spending?.cap)) {
       throw new Error('Stop the running Challenge before changing its testnet session or TNK budget.');
     }

@@ -46,18 +46,20 @@ test('network configs pin the public beta sessions and require loopback for priv
   assert.throws(() => assertPrivate({ config }), /only on a running private/);
 });
 
-test('reader control refuses every private write entry point', async t => {
-  const challenge = new Challenge(await scratchDirectory(t), 'testnet');
-  for (const name of ['htlc_lock', 'htlc_claim', 'htlc_refund', 'network_up', 'network_down',
-    'autopilot', 'performance_run', 'repro', 'mission_write']) {
+test('the explicit reader control refuses private missions and wallet-funded writes', async t => {
+  const challenge = new Challenge(await scratchDirectory(t), 'testnet', { readOnly: true });
+  for (const name of ['htlc_lock', 'htlc_claim', 'htlc_refund']) {
     await assert.rejects(challenge.call(name), /only on a private Challenge network/, name);
+  }
+  for (const name of ['network_up', 'network_down', 'autopilot', 'performance_run', 'repro', 'mission_write']) {
+    await assert.rejects(challenge.call(name), /read-only testnet session/, name);
   }
   for (const name of ['transfer', 'validator_join', 'validator_leave', 'validator_request_whitelist',
     'request_whitelist', 'become_validator', 'unstake', 'testnet_quote']) {
     await assert.rejects(challenge.call(name), /wallet-backed public testnet session/, name);
   }
-  await assert.rejects(challenge.call('mission_run', { id: 'transfers' }), /only on a private Challenge network/);
-  await assert.rejects(challenge.call('mission_run', { id: 'performance-load' }), /only on a private Challenge network/);
+  await assert.rejects(challenge.call('mission_run', { id: 'transfers' }), /read-only testnet session/);
+  await assert.rejects(challenge.call('mission_run', { id: 'performance-load' }), /read-only testnet session/);
   assert.deepEqual(await challenge.call('faucet_link'), { available: true, url: 'https://faucet.trac.network' });
   const node = { config: readerConfig('/unused'), wallet: { address: 'reader' } };
   await assert.rejects(setValidator(node, true), /only on a running private/);

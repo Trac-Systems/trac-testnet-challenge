@@ -25,6 +25,8 @@
         "{app}/bin/challenge.mjs",
         "start",
         "--foreground",
+        "--network",
+        "testnet",
         "--data",
         "{data}"
       ],
@@ -138,6 +140,14 @@
       "wide": true,
       "source": {
         "status": "panels.deposit"
+      }
+    },
+    {
+      "type": "status",
+      "title": "Deposit TNK",
+      "wide": true,
+      "source": {
+        "status": "panels.depositSetup"
       }
     },
     {

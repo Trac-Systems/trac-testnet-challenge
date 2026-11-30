@@ -10,7 +10,7 @@ import { startRpc } from '../src/node.mjs';
 import { openPrivateNode, PrivateNetwork } from '../src/private-network.mjs';
 import { amountInUnits, assertPrivate, waitFor } from '../src/rails.mjs';
 import { transfer } from '../src/transactions.mjs';
-import { generateWallet, WalletStore } from '../src/wallet.mjs';
+import { generateWallet } from '../src/wallet.mjs';
 import { cli, cliPath, scratchDirectory } from './helpers.mjs';
 
 const fromMsb = createRequire(import.meta.resolve('trac-msb/package.json'));
@@ -136,20 +136,21 @@ test('private feature tests check transfers, HTLCs, epochs, RPC, subnets and rep
   assert.match(await cli(data, 'logs'), /Private network stopped/);
 });
 
-test('wallet-backed testnet controls authorize spending and confirm writes on private loopback', { timeout: 120_000 }, async t => {
+test('AgentHub wallet setup, testnet spending and independent private missions share the daemon on loopback', { timeout: 120_000 }, async t => {
   for (const level of ['log', 'info', 'debug', 'warn', 'error']) t.mock.method(console, level, () => {});
   const fixtureData = await scratchDirectory(t);
   const data = await scratchDirectory(t);
   const fixture = new PrivateNetwork(fixtureData, await generateWallet(), { peers: 2, rpc: false });
-  const { address } = await new WalletStore(data).create();
   const directory = join(data, 'loopback-wallet');
   await mkdir(directory, { mode: 0o700 });
   let daemon;
   let node;
+  let walletStarts = 0;
   const options = {
     installSignals: false,
     assertTestnetNetwork: assertPrivate,
     async openTestnetWallet(_data, wallet) {
+      if (++walletStarts === 1) throw new Error('Testnet connection temporarily unavailable.');
       node = await openPrivateNode(directory, fixture.identity, fixture.epochInterval, wallet);
       try {
         const rpc = await startRpc(node);
@@ -171,9 +172,24 @@ test('wallet-backed testnet controls authorize spending and confirm writes on pr
   };
   try {
     await fixture.open();
-    await transfer(fixture, { to: address, amount: '2' });
     daemon = await serve(data, 'testnet', { ...options, tnkBudget: '0.49' });
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [cliPath, 'mcp', '--data', data] }));
+    const setup = await tool('status', {});
+    assert.equal(setup.testnetSession, 'setup');
+    assert.equal(setup.rpc, undefined);
+    assert.equal(walletStarts, 0);
+    assert.equal(setup.panels.depositSetup.action.label, 'Create wallet');
+    assert.equal(setup.panels.depositSetup.action.tool, 'challenge_wallet_create');
+    const failedStart = await client.callTool({ name: setup.panels.depositSetup.action.tool, arguments: {} });
+    assert.equal(failedStart.isError, true);
+    assert.match(failedStart.content[0].text, /temporarily unavailable/);
+    const retry = await tool('status', {});
+    assert.equal(retry.testnetSession, 'setup');
+    assert.equal(retry.panels.depositSetup.action.label, 'Connect wallet');
+    const { address } = await tool('wallet_create', retry.panels.depositSetup.action.args);
+    assert.equal(address, retry.wallet.address);
+    assert.equal((await call('status')).startedAt, setup.startedAt);
+    await transfer(fixture, { to: address, amount: '2' });
 
     const status = await waitFor('confirmed loopback funding', async () => {
       const result = await call('status');
@@ -183,13 +199,23 @@ test('wallet-backed testnet controls authorize spending and confirm writes on pr
     assert.equal(status.spending.remaining, '0.49');
     assert.equal(status.validator.state, 'none');
     assert.equal(status.panels.deposit.items[0].value, address);
+    assert.equal(status.panels.depositSetup, undefined);
     const rpcWrite = await fetch(status.rpc + '/v1/broadcast-transaction', { method: 'POST' });
     assert.equal(rpcWrite.status, 403);
     await rpcWrite.body.cancel();
-    for (const [name, args] of [
-      ['htlc_lock', {}], ['network_up', {}], ['performance_run', {}], ['autopilot', {}],
-      ['mission_run', { id: 'transfers' }], ['mission_write', {}], ['repro', {}],
-    ]) await assert.rejects(call(name, args), /only on a private Challenge network/, name);
+    await assert.rejects(call('htlc_lock'), /only on a private Challenge network/);
+    await assert.rejects(call('mission_run', { id: 'transfers' }), /Start the private network first/);
+    await call('mission_settings', { explore: false });
+    const job = await tool('autopilot', { focus: 'transactions', seconds: 45 });
+    const coexist = await call('status');
+    assert.equal(coexist.testnetSession, 'wallet');
+    assert.equal(coexist.rpc, status.rpc);
+    assert.equal(coexist.wallet.address, address);
+    assert.equal(coexist.active.id, job.id);
+    assert.notEqual(coexist.privateNetwork.rpc, coexist.rpc);
+    const privateBalance = await fetch(coexist.privateNetwork.rpc + '/v1/balance/' + address + '?confirmed=true',
+      { signal: AbortSignal.timeout(5_000) });
+    assert.deepEqual(await privateBalance.json(), { address, balance: '0' });
 
     const request = await tool('request_whitelist', {});
     assert.equal(request.address, address);
@@ -219,6 +245,15 @@ test('wallet-backed testnet controls authorize spending and confirm writes on pr
     assert.deepEqual(await received.json(), {
       address: to, balance: (BigInt(recipientBefore.balance) + amountInUnits('0.1')).toString(),
     });
+    const missionResults = await waitFor('private mission results', async () => {
+      if ((await call('status')).active) return false;
+      return (await call('mission_list')).results.filter(result => result.run === job.id);
+    }, { timeout: 50_000 });
+    assert.equal(missionResults.length, 3);
+    assert.deepEqual(missionResults.filter(result => result.state !== 'pass'), []);
+    assert.equal((await call('status')).spending.used, '0.13');
+    assert.deepEqual(await tool('network_down', {}), { running: false, nodes: 0 });
+    assert.equal((await call('status')).rpc, status.rpc);
     await fixture.whitelist(node);
     const approved = await waitFor('signed whitelist approval', async () => {
       const result = await call('status');
@@ -240,8 +275,11 @@ test('wallet-backed testnet controls authorize spending and confirm writes on pr
     assert.equal((await call('status')).spending.remaining, '0.03');
     await assert.rejects(call('transfer', { to, amount: '0.01', confirmTnk: '0.04' }), /budget is too low/);
 
+    const privateAtStop = await tool('network_up', { peers: 1 });
     await daemon.close();
     assert.equal(node.closed, true);
+    await assert.rejects(fetch(privateAtStop.rpc + '/v1/health', { signal: AbortSignal.timeout(5_000) }), TypeError);
+    assert.equal((await readdir(data)).some(file => file.startsWith('private-')), false);
     daemon = await serve(data, 'testnet', options);
     assert.equal(node.state.writingKey.toString('hex'), writerKey);
     const resumed = await waitFor('validator recovery', async () => {

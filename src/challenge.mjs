@@ -12,7 +12,7 @@ import { networkMode } from './rails.mjs';
 import { readJson, writeJson } from './storage.mjs';
 import { TestnetWrites } from './testnet-writes.mjs';
 import { htlc, transfer } from './transactions.mjs';
-import { WalletStore } from './wallet.mjs';
+import { generateWallet, WalletStore } from './wallet.mjs';
 
 export class Challenge {
   #tail = Promise.resolve();
@@ -38,9 +38,9 @@ export class Challenge {
     this.assertTestnetNetwork = assertTestnetNetwork;
   }
 
-  get localNode() { return this.network?.primary ?? this.testnet?.node; }
+  get localNode() { return this.mode === 'testnet' ? this.testnet?.node : this.network?.primary; }
 
-  get rpc() { return this.network?.rpc ?? this.testnet?.rpc; }
+  get rpc() { return this.mode === 'testnet' ? this.testnet?.rpc : this.network?.rpc; }
 
   async start({ onReader = () => {} } = {}) {
     await this.missions.load();
@@ -52,18 +52,41 @@ export class Challenge {
     const wallet = exists ? await this.walletStore.load() : null;
     this.address = wallet?.address;
     if (this.mode !== 'testnet') return;
-    if (!wallet || this.readOnly) {
+    if (this.readOnly) {
       if (this.tnkBudget !== undefined) throw new Error('A TNK budget requires a wallet-backed public testnet session.');
       this.testnetSession = 'reader';
       onReader();
       this.testnet = await startBetaReader(this.data);
       return;
     }
-    this.testnet = await this.openTestnetWallet(this.data, wallet);
-    const writes = new TestnetWrites(this.data, this.localNode, { assertNetwork: this.assertTestnetNetwork });
-    await writes.open(this.tnkBudget);
-    this.writes = writes;
-    this.testnetSession = 'wallet';
+    this.testnetSession = 'setup';
+    if (wallet) await this.#connectWallet(wallet);
+  }
+
+  async #connectWallet(wallet) {
+    const session = await this.openTestnetWallet(this.data, wallet);
+    try {
+      const writes = new TestnetWrites(this.data, session.node, { assertNetwork: this.assertTestnetNetwork });
+      await writes.open(this.tnkBudget);
+      this.testnet = session;
+      this.writes = writes;
+      this.testnetSession = 'wallet';
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+  }
+
+  async #changeWallet(name, args) {
+    const setup = this.testnetSession === 'setup';
+    if (setup && name === 'wallet_create' && this.address) {
+      await this.#connectWallet(await this.walletStore.load());
+      return { address: this.address };
+    }
+    const result = name === 'wallet_create' ? await this.walletStore.create() : await this.walletStore.import(args.file);
+    this.address = result.address;
+    if (setup) await this.#connectWallet(await this.walletStore.load());
+    return result;
   }
 
   async status() {
@@ -108,9 +131,14 @@ export class Challenge {
       ...(this.network && { peers: this.network.peers, rpc: this.network.rpc.url }) };
   }
 
-  #private(requireNetwork = true) {
+  #private() {
     if (this.mode !== 'private') throw new Error('This operation is available only on a private Challenge network.');
-    if (requireNetwork && !this.network) throw new Error('Start the private network first.');
+    if (!this.network) throw new Error('Start the private network first.');
+    return this.network;
+  }
+
+  #missionNetwork() {
+    if (this.readOnly) throw new Error('Private missions are unavailable in a read-only testnet session.');
     return this.network;
   }
 
@@ -120,23 +148,28 @@ export class Challenge {
     return next;
   }
 
-  #mutate(work) {
+  #mutate(work, { duringMission = false } = {}) {
     return this.#exclusive(() => {
       if (this.#closing) throw new Error('The Challenge is stopping.');
-      if (this.missions.active) throw new Error('Wait for the running mission to finish.');
+      if (this.missions.active && !duringMission) throw new Error('Wait for the running mission to finish.');
       return work();
     });
   }
 
   async #up(args) {
-    this.#private(false);
+    this.#missionNetwork();
     if (this.network) return this.#networkStatus();
-    // The private network only uses local Challenge coins, so a first start may create the wallet.
-    if (!existsSync(this.walletStore.path)) await this.walletStore.create();
-    const wallet = await this.walletStore.load();
+    let wallet;
+    if (this.mode === 'private') {
+      if (!existsSync(this.walletStore.path)) await this.walletStore.create();
+      wallet = await this.walletStore.load();
+    } else {
+      // The independent loopback ledger has its own funded identity.
+      wallet = await generateWallet();
+    }
     const network = new PrivateNetwork(this.data, wallet, { peers: args.peers });
     await network.open();
-    this.address = wallet.address;
+    if (this.mode === 'private') this.address = wallet.address;
     this.network = network;
     this.missions.artifacts = {};
     this.log('Private network started with ' + network.nodes.length + ' nodes.');
@@ -144,7 +177,7 @@ export class Challenge {
   }
 
   async #down() {
-    const network = this.#private(false);
+    const network = this.network;
     await this.missions.stop();
     this.network = null;
     if (network) {
@@ -155,7 +188,6 @@ export class Challenge {
   }
 
   async #requestWhitelist() {
-    this.#private(false);
     if (!this.address) throw new Error('Create or import a Challenge wallet first.');
     const queue = await readJson(this.whitelistQueue, []);
     const existing = queue.find(item => item.address === this.address);
@@ -197,11 +229,7 @@ export class Challenge {
       case 'wallet': return walletStatus(this.localNode, this.address);
       case 'wallet_create':
       case 'wallet_import':
-        return this.#mutate(async () => {
-          const result = name === 'wallet_create' ? await this.walletStore.create() : await this.walletStore.import(args.file);
-          this.address = result.address;
-          return result;
-        });
+        return this.#mutate(() => this.#changeWallet(name, args), { duringMission: this.mode === 'testnet' });
       case 'faucet_link':
         return this.mode === 'testnet' ? { available: true, url: testnetFaucet }
           : { available: false, message: 'The private admin funds Challenge wallets.' };
@@ -211,12 +239,14 @@ export class Challenge {
         return { epoch: await this.localNode.getCurrentEpoch(), consensus: await this.localNode.getConsensusConfig() };
       case 'endpoints_check':
         if (!this.localNode) throw new Error('Start a Challenge node first.');
-        return checkEndpoints(this.localNode, this.rpc, { ...this.missions.artifacts, address: this.address });
+        return checkEndpoints(this.localNode, this.rpc, {
+          ...(this.mode === 'private' && this.missions.artifacts), address: this.address,
+        });
       case 'validator_status': return this.#validator();
       case 'check_whitelist': return this.#validator();
       case 'request_whitelist':
       case 'validator_request_whitelist': return this.#mutate(() =>
-        this.mode === 'testnet' ? this.#requestTestnetWhitelist() : this.#requestWhitelist());
+        this.mode === 'testnet' ? this.#requestTestnetWhitelist() : this.#requestWhitelist(), { duringMission: this.mode === 'testnet' });
       case 'become_validator':
       case 'validator_join': return this.mode === 'testnet' ? this.#publicWrites().submit('become_validator', args)
         : this.#mutate(() => this.#changeValidator(args, true));
@@ -231,13 +261,16 @@ export class Challenge {
       case 'htlc_refund': return this.#mutate(() => htlc(this.#private(), name.slice(5), args));
       case 'network_up': return this.#mutate(() => this.#up(args));
       case 'network_status': return this.#networkStatus();
-      case 'network_down': return this.#exclusive(() => this.#down());
+      case 'network_down': return this.#exclusive(() => {
+        this.#missionNetwork();
+        return this.#down();
+      });
       case 'missions_list':
       case 'mission_list': return { missions: this.missions.list(), results: this.missions.results.map(({ plugin, ...result }) =>
         ({ ...result, ...(plugin && { plugin: { sha256: plugin.sha256 } }) })), autopilot: this.missions.autopilotStatus() };
       case 'mission_show': return { ...this.missions.show(args.id), autopilot: this.missions.autopilotStatus() };
       case 'mission_write': return this.#exclusive(async () => {
-        this.#private(false);
+        this.#missionNetwork();
         return { ...await this.missions.write(args.id, args.source), autopilot: this.missions.autopilotStatus() };
       });
       case 'mission_delete': return this.#exclusive(() => this.missions.plugins.delete(args.id));
@@ -245,17 +278,17 @@ export class Challenge {
         return Object.keys(args).length ? this.#exclusive(() => this.missions.saveSettings(args)) : this.missions.settings;
       case 'performance_results': return this.missions.performanceResults(args.run);
       case 'performance_run':
-        return this.#mutate(() => this.missions.start(this.#private(false), { ...args, id: undefined, focus: 'performance' }));
+        return this.#mutate(() => this.missions.start(this.#missionNetwork(), { ...args, id: undefined, focus: 'performance' }));
       case 'mission_run':
         return this.#exclusive(() => {
           if (this.#closing) throw new Error('The Challenge is stopping.');
           if (typeof args.id !== 'string') throw new Error('Choose a listed mission.');
-          const network = this.#private(false);
+          const network = this.#missionNetwork();
           return this.missions.active ? this.missions.queuePlugin(args) : this.missions.start(network, args);
         });
       case 'autopilot': return this.#mutate(async () => {
         if (!this.network) await this.#up({});
-        return this.missions.start(this.#private(false), { ...args, id: undefined }, { autopilot: true });
+        return this.missions.start(this.#missionNetwork(), { ...args, id: undefined }, { autopilot: true });
       });
       case 'mission_stop': return this.missions.stop();
       case 'findings': return { items: await this.findings.list() };
@@ -266,7 +299,7 @@ export class Challenge {
       case 'finding_report_private': return this.#exclusive(() => this.findings.submit(args, 'private'));
       case 'repro':
         return this.#mutate(async () => {
-          const network = this.#private(false);
+          const network = this.#missionNetwork();
           const finding = await this.findings.show(args.fingerprint);
           return this.missions.start(network, { id: finding.repro.mission });
         });
@@ -277,17 +310,17 @@ export class Challenge {
   async close() {
     this.#closing = true;
     await this.#exclusive(async () => {
+      const drainingWrites = this.writes?.close();
       try {
-        if (this.mode === 'private') await this.#down();
-        else {
-          const drainingWrites = this.writes?.close();
-          try { await this.testnet?.close(); }
-          finally { await drainingWrites; }
-        }
+        await this.#down();
       } finally {
-        this.testnet = null;
-        this.writes = null;
-        await this.findings.close();
+        try { await this.testnet?.close(); }
+        finally {
+          await drainingWrites;
+          this.testnet = null;
+          this.writes = null;
+          await this.findings.close();
+        }
       }
     });
   }

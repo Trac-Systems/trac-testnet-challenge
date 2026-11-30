@@ -23,7 +23,9 @@ function validatorPanel(validator, wallet, node, spending) {
   };
   const action = actions[validator.state];
   if (action && node.network === 'testnet' && validator.state !== 'requested') {
-    if (node.testnetSession !== 'wallet') {
+    if (node.testnetSession === 'setup') {
+      action.disabled = 'Connect a Challenge wallet first.';
+    } else if (node.testnetSession !== 'wallet') {
       action.disabled = 'This public beta session is read-only.';
     } else if (action.money) {
       action.args = { confirmTnk: action.money.value };
@@ -44,11 +46,12 @@ function validatorPanel(validator, wallet, node, spending) {
 }
 
 export const depositText = 'Send test TNK from your TAP Wallet to this address. It shows up here once confirmed.';
+const noWalletText = 'The Lab has no wallet yet. Ask your agent to create or import one, then send test TNK to it.';
 
 function depositPanel(wallet) {
   if (!wallet.address) {
     return { lead: { value: '—', unit: 'TNK', caption: 'Confirmed balance' }, items: [],
-      text: 'The Lab has no wallet yet. Ask your agent to create or import one, then send test TNK to it.' };
+      text: noWalletText };
   }
   return {
     lead: { value: wallet.balance ?? '—', unit: 'TNK', caption: 'Confirmed balance' },
@@ -59,6 +62,7 @@ function depositPanel(wallet) {
 
 export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active, autopilot, automaticIssues, autopilotBudget, spending }) {
   const online = Boolean(node.rpc);
+  const walletSetup = node.testnetSession === 'setup';
   const checks = testAreas.map(([id, label]) => {
     const entries = missions.filter(mission => mission.area === id);
     const last = results.find(result => entries.some(mission => mission.id === result.mission));
@@ -85,14 +89,14 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
   // A private Challenge has no node until its network starts; that is not an outage.
   const notStarted = !online && node.network === 'private' && !privateNetwork.running;
   const nodeLead = {
-    value: node.synced ? 'Synced' : online ? 'Syncing' : notStarted ? 'Not started' : 'Offline', dot: true,
-    tone: node.synced ? 'ok' : notStarted ? 'info' : 'warn',
+    value: node.synced ? 'Synced' : online ? 'Syncing' : walletSetup ? 'Wallet setup' : notStarted ? 'Not started' : 'Offline', dot: true,
+    tone: node.synced ? 'ok' : notStarted || walletSetup ? 'info' : 'warn',
     ...(notStarted && { caption: 'Run autopilot to start the private network.' }),
   };
   const nodeItems = [item('Network', node.network), item('Peers', node.peers), item('Epoch', node.epoch),
     item('Confirmed length', node.signed), item('MSB', '0.3.0-beta.5')];
   const sessionItems = node.network === 'testnet' ? [
-    item('Session', node.testnetSession === 'wallet' ? 'Wallet' : 'Read-only'),
+    item('Session', { wallet: 'Wallet', setup: 'Wallet setup', reader: 'Read-only' }[node.testnetSession]),
     ...(spending ? [item('Local writer', spending.localWriter ? 'Active' : 'Inactive')] : []),
   ] : [];
   const readerItems = node.reader ? [
@@ -116,16 +120,19 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     node: { lead: nodeLead, items: nodeItems, more: { tab: 'node', label: 'Node details' } },
     nodeDetail: { lead: nodeLead, items: [...nodeItems, item('RPC', node.rpc, { mono: true }),
       item('Unconfirmed length', node.unsigned), ...sessionItems, ...readerItems] },
-    // Testers hold test TNK in their TAP Wallet (from the faucet); the public testnet Lab shows where to send it.
-    // Off the testnet (private networks use private Lab coins) there is nothing to deposit, so the box is absent.
-    ...(node.network === 'testnet' && { deposit: depositPanel(wallet) }),
+    ...(node.network === 'testnet' && !walletSetup && { deposit: depositPanel(wallet) }),
+    ...(walletSetup && { depositSetup: {
+      state: 'setup', label: wallet.address ? 'Wallet ready' : 'Wallet needed',
+      text: wallet.address ? 'Connect your Challenge wallet to the public testnet.' : noWalletText,
+      action: { label: wallet.address ? 'Connect wallet' : 'Create wallet', tool: 'challenge_wallet_create', args: {}, primary: true },
+    } }),
     wallet: { lead: { value: wallet.balance ?? '—', unit: 'TNK' },
       items: [item('Address', wallet.address, { mono: true, copy: Boolean(wallet.address), short: true }),
         ...(spending ? [item('Testnet TNK budget remaining', spending.remaining + ' / ' + spending.cap + ' TNK')] : [])],
       ...(node.network === 'testnet' && { link: { label: 'Get test TNK', href: testnetFaucet, primary: true } }) },
     validator: validatorPanel(validator, wallet, node, spending),
     checks: { items: checks },
-    ...(node.network === 'private' && { autopilot: {
+    ...((node.network === 'private' || walletSetup || node.testnetSession === 'wallet') && { autopilot: {
       layout: 'row',
       // While a run is active the form shows its progress and a Stop button instead of a second Run.
       fields: active ? [] : [

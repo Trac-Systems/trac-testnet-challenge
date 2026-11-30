@@ -48,6 +48,7 @@ test('MCP exposes Challenge tools with schemas and keeps submission confirmation
   assert.deepEqual(performance.inputSchema.properties.long, { type: 'boolean' });
   assert.ok(tools.find(tool => tool.name === 'challenge_performance_results').annotations.readOnlyHint);
   assert.ok(tools.find(tool => tool.name === 'challenge_testnet_quote').annotations.readOnlyHint);
+  assert.deepEqual(tools.find(tool => tool.name === 'challenge_wallet_create').inputSchema.properties, {});
   for (const name of ['transfer', 'become_validator', 'unstake', 'validator_join', 'validator_leave']) {
     const tool = tools.find(tool => tool.name === 'challenge_' + name);
     assert.equal(tool.inputSchema.properties.confirmTnk.type, 'string');
@@ -127,10 +128,19 @@ test('the public testnet Lab shows a deposit box with the full address for TAP W
   const noWallet = panels({ ...input, wallet: { address: undefined, balance: null }, node: { network: 'testnet' } }).deposit;
   assert.deepEqual(noWallet.items, []);
   assert.match(noWallet.text, /no wallet yet/);
+  const setup = panels({ ...input, wallet: { balance: null }, node: { network: 'testnet', testnetSession: 'setup' } });
+  assert.equal(setup.deposit, undefined);
+  assert.equal(setup.depositSetup.text, noWallet.text);
+  assert.deepEqual(setup.depositSetup.action, { label: 'Create wallet', tool: 'challenge_wallet_create', args: {}, primary: true });
+  assert.equal(setup.autopilot.submit.tool, 'challenge_autopilot');
   // Both manifests put the box first, on a row of its own, fed by the status panels.
   for (const file of ['../agenthub.json', '../hub/manifest.json']) {
     const manifest = JSON.parse(await readFile(new URL(file, import.meta.url), 'utf8'));
+    assert.deepEqual(manifest.run.start.argv, [
+      '{node}', '{app}/bin/challenge.mjs', 'start', '--foreground', '--network', 'testnet', '--data', '{data}',
+    ], file);
     assert.deepEqual(manifest.panels[0], { type: 'kv', title: 'Deposit TNK', wide: true, source: { status: 'panels.deposit' } }, file);
+    assert.deepEqual(manifest.panels[1], { type: 'status', title: 'Deposit TNK', wide: true, source: { status: 'panels.depositSetup' } }, file);
     for (const tool of ['transfer', 'become_validator', 'unstake', 'validator_join', 'validator_leave']) {
       assert.ok(manifest.permissions.moneyTools.includes(tool), file + ' ' + tool);
     }
