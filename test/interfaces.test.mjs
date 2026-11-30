@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -91,6 +91,29 @@ test('validator actions match each role and public beta stays read-only', () => 
   const reader = display('none', 'testnet');
   assert.equal(reader.wallet.link.href, 'https://faucet.trac.network');
   assert.match(reader.validator.action.disabled, /read-only/);
+});
+
+test('the public testnet Lab shows a deposit box with the full address for TAP Wallet transfers', async () => {
+  const address = 'testtrac1' + 'q'.repeat(58);
+  const input = { wallet: { address, balance: '12.5' }, validator: { state: 'none', stake: '0' },
+    privateNetwork: {}, missions: [], findings: [], results: [] };
+  const testnet = panels({ ...input, node: { network: 'testnet' } });
+  assert.deepEqual(testnet.deposit, {
+    lead: { value: '12.5', unit: 'TNK', caption: 'Confirmed balance' },
+    text: 'Send test TNK from your TAP Wallet to this address. It shows up here once confirmed.',
+    items: [{ label: 'Deposit address', value: address, mono: true, copy: true, wrap: true, qr: true }],
+  });
+  assert.equal(testnet.deposit.items[0].short, undefined, 'the deposit address is never shortened');
+  // Private networks run on private Lab coins: nothing to deposit there.
+  assert.equal(panels({ ...input, node: { network: 'private' } }).deposit, undefined);
+  const noWallet = panels({ ...input, wallet: { address: undefined, balance: null }, node: { network: 'testnet' } }).deposit;
+  assert.deepEqual(noWallet.items, []);
+  assert.match(noWallet.text, /no wallet yet/);
+  // Both manifests put the box first, on a row of its own, fed by the status panels.
+  for (const file of ['../agenthub.json', '../hub/manifest.json']) {
+    const manifest = JSON.parse(await readFile(new URL(file, import.meta.url), 'utf8'));
+    assert.deepEqual(manifest.panels[0], { type: 'kv', title: 'Deposit TNK', wide: true, source: { status: 'panels.deposit' } }, file);
+  }
 });
 
 test('endpoint checks refuse public URLs and report mismatches through the injected transport', async () => {

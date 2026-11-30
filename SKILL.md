@@ -9,6 +9,7 @@ description: Run functional checks against a private MSB network and inspect the
 - Use `challenge wallet create` or `challenge wallet import` to set up the wallet. Pass the import file as the next argument. Set `CHALLENGE_WALLET_PASSWORD` for password-protected storage. Keep wallet credentials out of tool arguments and results.
 - Use `challenge_network_up` to start a private network and `challenge_mission_list` to pick a mission. All transfers, HTLCs and validator changes belong on a private network.
 - `challenge start --network testnet` opens a reader session for at most ten minutes. Use it for sync and state reads. Mainnet is refused, and the Challenge never requests testnet funds.
+- Testers who got test TNK in their TAP Wallet send it to the Challenge wallet themselves: on the testnet the Overview shows a Deposit TNK box with the full address, a QR code and the confirmed balance. `challenge_wallet` returns the same address. Never send funds for the tester.
 - Autopilot runs built-ins first, then waits for custom functional checks while its time and TNK budgets last. Read the findings and suggested areas from Challenge tools, write and run a check, then repeat. Disable this with `challenge mission settings '{"explore":false}'`.
 - Explore can automatically file public findings with reproduction steps using the tester's GitHub CLI login. The default is three new issues per UTC day. Outside Explore, use the findings CLI with `--confirm` after owner approval. Mark sensitive findings with `security: true` so they use the private report workflow.
 

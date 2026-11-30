@@ -135,6 +135,14 @@
   "panels": [
     {
       "type": "kv",
+      "title": "Deposit TNK",
+      "wide": true,
+      "source": {
+        "status": "panels.deposit"
+      }
+    },
+    {
+      "type": "kv",
       "title": "Node",
       "source": {
         "status": "panels.node"
