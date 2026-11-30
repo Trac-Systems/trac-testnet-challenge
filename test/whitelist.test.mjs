@@ -47,3 +47,24 @@ test('the validator panel links the request and says whether the Challenge joins
   assert.equal(none.tool, 'challenge_request_whitelist');
   assert.deepEqual(none.args, { confirmTnk: '0.33' });
 });
+
+test('Check again answers in words for every whitelist state', async () => {
+  const { whitelistMessage } = await import('../src/challenge.mjs');
+  assert.match(whitelistMessage({ state: 'none' }), /^Not whitelisted\. Use Request whitelisting/);
+  assert.match(whitelistMessage({ state: 'requested', request: { url, joinWhenWhitelisted: true } }), /request is open: .*issues\/7.*joins as a validator/);
+  assert.match(whitelistMessage({ state: 'requested', request: { link: 'https://github.com/x' } }), /not sent yet.*https:\/\/github\.com\/x/);
+  assert.match(whitelistMessage({ state: 'whitelisted', request: { joinWhenWhitelisted: true, join: { status: 'waiting', message: 'budget is too low' } } }), /waiting: budget is too low/);
+  assert.match(whitelistMessage({ state: 'validator', stake: '0.3' }), /validator \(stake 0\.3 TNK\)/);
+});
+
+test('unrun load tests read as optional, not idle', () => {
+  const base = { node: { network: 'testnet', testnetSession: 'wallet' }, wallet: { balance: '1', address },
+    spending: { remaining: '1' }, privateNetwork: { running: false, nodes: 0 }, findings: [], results: [], autopilotBudget: '1',
+    validator: { state: 'none', stake: '0' } };
+  const value = panels({ ...base, missions: [
+    { id: 'performance-load', area: 'performance', label: 'Load', state: 'idle' },
+    { id: 'transfers', area: 'transactions', label: 'Transfers', state: 'idle' },
+  ] });
+  assert.deepEqual(value.missions.items.map(item => item.badge), ['optional', 'idle']);
+  assert.match(value.checks.items.find(item => item.id === 'performance').text, /Optional load tests/);
+});

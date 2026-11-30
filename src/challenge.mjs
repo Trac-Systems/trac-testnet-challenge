@@ -20,6 +20,24 @@ import { fileWhitelistRequest, whitelistIssues } from './whitelist-requests.mjs'
 export const AUTO_JOIN_MS = 60_000;
 const SUBMIT_GRACE_MS = 10 * 60_000;
 
+/** A one-line answer for "Check again" (the hub shows the tool's message; without one it said "The app ran the tool"). */
+export function whitelistMessage({ state, stake, request }) {
+  const join = request?.joinWhenWhitelisted;
+  if (state === 'indexer') return 'This wallet is an indexer.';
+  if (state === 'validator') return 'This wallet is a validator (stake ' + stake + ' TNK).';
+  if (state === 'whitelisted') {
+    if (join && request.join?.status === 'waiting') return 'Whitelisted. The automatic validator join is waiting: ' + request.join.message;
+    if (join) return 'Whitelisted. The Challenge is joining as a validator now (' + testnetJoinCost + ' TNK).';
+    return 'Whitelisted. Use Become a validator to stake 0.30 TNK and pay the 0.03 TNK fee.';
+  }
+  if (state === 'requested' && request?.url) {
+    return 'Not whitelisted yet. Your request is open: ' + request.url + '.' +
+      (join ? ' The Challenge joins as a validator once you are whitelisted.' : '');
+  }
+  if (state === 'requested') return 'Your request was not sent yet. Open this link to file it on GitHub: ' + request.link;
+  return 'Not whitelisted. Use Request whitelisting to send your address to the testnet operator.';
+}
+
 export class Challenge {
   #tail = Promise.resolve();
   #closing = false;
@@ -323,7 +341,7 @@ export class Challenge {
           ...(this.mode === 'private' && this.missions.artifacts), address: this.address,
         });
       case 'validator_status': return this.#validator();
-      case 'check_whitelist': return this.#validator();
+      case 'check_whitelist': return this.#validator().then(state => ({ ...state, message: whitelistMessage(state) }));
       case 'request_whitelist':
       case 'validator_request_whitelist': return this.#mutate(() =>
         this.mode === 'testnet' ? this.#requestTestnetWhitelist(args) : this.#requestWhitelist(), { duringMission: this.mode === 'testnet' });

@@ -2,7 +2,7 @@
   "spec": 1,
   "id": "trac-testnet-challenge",
   "name": "Trac Testnet Challenge",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Use test TNK on the public MSB testnet and run checks on a private network.",
   "publisher": {
     "name": "Trac Systems"
@@ -13,7 +13,7 @@
   "source": {
     "type": "github",
     "repo": "Trac-Systems/trac-testnet-challenge",
-    "tag": "v0.2.6",
+    "tag": "v0.2.7",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {

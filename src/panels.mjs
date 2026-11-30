@@ -97,7 +97,8 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
       capacity.htlcPairsPerSecond === null ? 'HTLC limit not reached'
         : 'HTLC capacity point ' + capacity.htlcPairsPerSecond + ' pairs/s',
     ].join(' · ');
-    const text = [points, message].filter(Boolean).join(' · ');
+    const optional = id === performanceArea && state === 'idle' && 'Optional load tests. Autopilot "All" skips them; ask your agent to run them.';
+    const text = [points, message, optional].filter(Boolean).join(' · ');
     return { id, label, state, tab: 'missions',
       passed: entries.filter(mission => mission.state === 'pass').length, total: entries.length,
       ...(last && { lastRun: last.at }), ...(text && { text }), ...(capacity && { capacity }),
@@ -172,7 +173,9 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
       item('Automatic issue usage today', automaticIssues.used + ' / ' + automaticIssues.limit),
       ...(automaticIssues.last ? [item('Latest automatic issue status', automaticIssues.last.message)] : []),
     ] : [])] },
-    missions: { items: missions.map(mission => ({ id: mission.id, title: mission.label, text: mission.id, badge: mission.state })) },
+    // Load tests are optional: Autopilot "All" never runs them, so "idle" read like something was stuck.
+    missions: { items: missions.map(mission => ({ id: mission.id, title: mission.label, text: mission.id,
+      badge: mission.area === performanceArea && mission.state === 'idle' ? 'optional' : mission.state })) },
     drafts: { items: findings.filter(finding => !finding.url).map(finding => ({
       id: finding.fingerprint, title: finding.title, text: finding.security ? 'Private report' : finding.automatic?.message ?? 'Issue draft',
     })), empty: 'No findings to file.' },
