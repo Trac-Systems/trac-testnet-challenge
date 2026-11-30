@@ -180,7 +180,10 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
       id: finding.fingerprint, title: finding.title, text: finding.security ? 'Private report' : finding.automatic?.message ?? 'Issue draft',
     })), empty: 'No findings to file.' },
     filed: { items: findings.filter(finding => finding.url).map(finding => ({
-      id: finding.fingerprint, title: finding.title, text: finding.security ? 'Reported privately' : finding.url,
+      id: finding.fingerprint, title: finding.title, text: [
+        finding.security ? 'Reported privately' : finding.url,
+        ...(finding.address ? [(finding.first ? 'First reporter' : 'Additional reporter') + ' ' + finding.address] : []),
+      ].join('\n'),
     })), empty: 'No findings filed.' },
   };
 }

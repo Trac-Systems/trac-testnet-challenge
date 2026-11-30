@@ -218,7 +218,8 @@ test('autopilot runs built-ins first, then accepts functional checks and reports
       return 'https://github.com/Trac-Systems/main_settlement_bus/issues/1';
     },
   };
-  const challenge = new Challenge(data, 'private', { issueClient });
+  const relay = { finding: async () => { throw new Error('Relay unavailable in this test.'); } };
+  const challenge = new Challenge(data, 'private', { issueClient, relay });
   await challenge.start();
   try {
     const { phase } = await challenge.call('autopilot', { focus: 'endpoints', seconds: 30, tnk: '0.2' });

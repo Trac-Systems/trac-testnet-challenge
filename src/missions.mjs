@@ -17,7 +17,7 @@ const focusIds = new Map(missionFocus.flatMap(([id, label]) => [[id, id], [label
 const coveredUnits = value => amountInUnits(value, { allowZero: true });
 const totalBudget = selected => selected.reduce((sum, entry) => sum + coveredUnits(entry.tnk), 0n);
 export const autopilotBudget = tnk(totalBudget(scenarios.filter(scenario => scenario.area !== performanceArea)));
-const defaultSettings = { explore: true, pluginTnkCap: '0.25', autoIssueDailyLimit: 3 };
+const defaultSettings = { explore: true, pluginTnkCap: '0.25', autoIssueDailyLimit: 3, contact: '' };
 
 function updateSettings(current, changes) {
   if (Object.keys(changes).some(key => !Object.hasOwn(defaultSettings, key))) throw new Error('Choose a listed mission setting.');
@@ -25,6 +25,10 @@ function updateSettings(current, changes) {
   if (typeof settings.explore !== 'boolean' || !Number.isSafeInteger(settings.autoIssueDailyLimit) || settings.autoIssueDailyLimit < 0) {
     throw new Error('Set explore to true or false and enter a non-negative daily issue limit.');
   }
+  if (typeof settings.contact !== 'string' || settings.contact.length > 100) {
+    throw new Error('Enter contact information of at most 100 characters.');
+  }
+  settings.contact = settings.contact.trim();
   settings.pluginTnkCap = tnk(coveredUnits(settings.pluginTnkCap));
   return settings;
 }

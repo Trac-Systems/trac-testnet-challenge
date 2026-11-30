@@ -134,7 +134,8 @@
       "node2.hyperdht.org",
       "node3.hyperdht.org",
       "api.github.com",
-      "github.com"
+      "github.com",
+      "openmayhem.ai"
     ],
     "money": true,
     "moneyTools": [

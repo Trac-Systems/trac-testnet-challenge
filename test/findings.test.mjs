@@ -36,27 +36,37 @@ test('issue drafts require a repro and owner confirmation, dedupe, and record su
   assert.equal((await findings.list())[0].status, 'filed');
 });
 
-test('an open issue is reused and security findings go only to the private report route', async t => {
+test('an open issue is reused and security findings go only to the relay', async t => {
   const calls = [];
   const data = await scratchDirectory(t);
+  const address = 'testtrac1wallet';
+  const url = repoUrl + '/security/advisories/GHSA-1234-abcd-5678';
+  const relayCalls = [];
+  const relay = { async finding(reporter, finding) {
+    relayCalls.push([reporter, finding.security]);
+    if (!finding.security) throw new Error('Public relay unavailable');
+    return { url, first: false };
+  } };
   const findings = new Findings(data, async (args, input) => {
     calls.push({ args, input });
-    if (args[0] === 'api') return JSON.stringify({ html_url: repoUrl + '/security/advisories/GHSA-1234-abcd-5678' });
+    if (args[1] === 'comment') return '';
     const [fingerprint] = args[args.indexOf('--search') + 1].split(' ');
     return JSON.stringify([{ body: '<!-- msb-lab:' + fingerprint + ' -->', url: repoUrl + '/issues/1' }]);
-  });
+  }, undefined, () => ({ relay, address }));
   const publicFinding = await findings.create(draft);
   assert.equal((await findings.submit({ ...publicFinding, confirmed: true }, 'issue')).url, repoUrl + '/issues/1');
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].input, /Also reported by testtrac1wallet/);
 
   const privateFinding = await findings.create({ ...draft, security: true });
   await assert.rejects(findings.submit({ ...privateFinding, confirmed: true }, 'issue'), /only be reported privately/);
   assert.equal((await findings.submit(privateFinding, 'private')).needsConfirmation, true);
-  assert.equal(calls.length, 1);
+  assert.deepEqual(relayCalls, [[address, false]]);
   const submitted = await findings.submit({ ...privateFinding, confirmed: true }, 'private');
   assert.equal(submitted.status, 'private');
-  assert.match(calls[1].args.join(' '), /security-advisories\/reports/);
-  assert.equal(JSON.parse(calls[1].input).summary, draft.title);
+  assert.deepEqual({ url: submitted.url, first: submitted.first, address: submitted.address }, { url, first: false, address });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(relayCalls, [[address, false], [address, true]]);
 });
 
 test('automatic issues reuse matches, persist the three-per-day cap, and leave private reports private', async t => {

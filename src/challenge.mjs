@@ -9,6 +9,7 @@ import { nodeStatus, startBetaReader, startBetaWallet, validatorStatus, walletSt
 import { panels } from './panels.mjs';
 import { PrivateNetwork } from './private-network.mjs';
 import { networkMode } from './rails.mjs';
+import { createRelay } from './relay.mjs';
 import { readJson, writeJson } from './storage.mjs';
 import { TestnetWrites, testnetJoinCost } from './testnet-writes.mjs';
 import { htlc, transfer } from './transactions.mjs';
@@ -44,14 +45,17 @@ export class Challenge {
   #autoJoinTimer = null;
   #autoJoinBusy = false;
 
-  constructor(data, mode, { gh, issueClient, whitelistClient, autoJoinMs = AUTO_JOIN_MS, log = () => {}, readOnly = false, tnkBudget,
+  constructor(data, mode, { gh, issueClient, whitelistClient, relay, autoJoinMs = AUTO_JOIN_MS, log = () => {}, readOnly = false, tnkBudget,
     openTestnetWallet = startBetaWallet, assertTestnetNetwork } = {}) {
     this.data = data;
     this.mode = networkMode(mode);
     this.log = log;
     this.startedAt = new Date().toISOString();
     this.walletStore = new WalletStore(data);
-    this.findings = new Findings(data, gh, issueClient);
+    this.relay = relay ?? createRelay({ loadWallet: () => this.walletStore.load() });
+    this.findings = new Findings(data, gh, issueClient, () => ({
+      relay: this.address ? this.relay : undefined, address: this.address, contact: this.missions.settings.contact,
+    }));
     this.missions = new Missions(data, this.findings, log);
     this.whitelistQueue = join(data, 'whitelist-requests.json');
     this.testnetWhitelist = join(data, 'testnet-whitelist-request.json');
@@ -249,7 +253,7 @@ export class Challenge {
     const previous = await readJson(this.testnetWhitelist);
     const same = previous?.version === 2 && previous.address === this.address;
     const filing = same && previous.url ? { filed: true, url: previous.url }
-      : await fileWhitelistRequest(this.whitelistClient, this.address);
+      : await fileWhitelistRequest(this.whitelistClient, this.address, this.relay);
     const request = { version: 2, address: this.address, network: 'testnet',
       requestedAt: same ? previous.requestedAt : new Date().toISOString(),
       ...(filing.url ? { url: filing.url } : { link: filing.link }),
@@ -258,7 +262,7 @@ export class Challenge {
     this.#armAutoJoin();
     const message = (filing.url
       ? 'Whitelist request on GitHub: ' + filing.url + '. The testnet operator whitelists the address and closes the issue.'
-      : 'GitHub CLI is not signed in on this computer, so nothing was sent yet. Open this link to file the request: ' + filing.link) +
+      : 'The request could not be sent automatically. Open this link to file the request: ' + filing.link) +
       (joinWhenWhitelisted ? ' Once whitelisted, the Challenge joins as a validator on its own (' + testnetJoinCost + ' TNK).' : '');
     return { ...request, state: 'requested', message };
   }

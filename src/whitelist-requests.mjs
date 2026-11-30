@@ -24,7 +24,7 @@ export function whitelistIssue(address) {
 function issueUrl(value) {
   const url = typeof value === 'string' ? value.trim() : '';
   if (!url.startsWith(root + '/issues/') || !/^\d+$/.test(url.slice(root.length + '/issues/'.length))) {
-    throw new Error('GitHub CLI did not return an issue link.');
+    throw new Error('The filing service did not return a whitelist issue link.');
   }
   return url;
 }
@@ -48,12 +48,24 @@ export function whitelistIssues(gh = runGh) {
   };
 }
 
-/** Open (or reuse) the request issue. Without a signed-in GitHub CLI, return a prefilled link for the tester. */
-export async function fileWhitelistRequest(client, address) {
+/** Try the wallet relay, then GitHub CLI, then a link the tester can open. */
+export async function fileWhitelistRequest(client, address, relay) {
+  if (relay) {
+    try {
+      const { url } = await relay.whitelist(address);
+      return { filed: true, url: issueUrl(url) };
+    } catch {
+      // The CLI and the prefilled link continue to work if the relay is unavailable.
+    }
+  }
   const issue = whitelistIssue(address);
   const signedIn = await Promise.resolve().then(() => client.available()).catch(() => false);
   if (!signedIn) return { filed: false, link: issue.link };
   const existing = await client.find(address).catch(() => undefined);
   if (existing) return { filed: true, url: existing, reused: true };
-  return { filed: true, url: await client.create(issue.title, issue.body) };
+  try {
+    return { filed: true, url: await client.create(issue.title, issue.body) };
+  } catch {
+    return { filed: false, link: issue.link };
+  }
 }

@@ -32,11 +32,17 @@ function requiredText(value, max, name) {
   return value.trim();
 }
 
-function description(finding) {
+function reporterLine(address, contact, also = false) {
+  const credit = (also ? 'Also reported by ' : 'Reported by ') + address + ' at ' + new Date().toISOString();
+  return contact ? credit + '\n\nContact\n\n' + contact.split(/\r\n?|\n/).map(line => '    ' + line).join('\n') : credit;
+}
+
+function description(finding, { address, contact } = {}) {
   return [
     'MSB ' + msbVersion() + ', private Challenge network',
     '## Reproduction', 'Mission: ' + finding.repro.mission, finding.repro.steps,
-    '## Evidence', finding.evidence, '<!-- msb-lab:' + finding.fingerprint + ' -->',
+    '## Evidence', finding.evidence, ...(address ? [reporterLine(address, contact)] : []),
+    '<!-- msb-lab:' + finding.fingerprint + ' -->',
   ].join('\n\n');
 }
 
@@ -62,6 +68,9 @@ function githubIssues(gh) {
       return (await gh(['issue', 'create', '--repo', 'github.com/' + repo,
         '--title=' + title, '--body-file', '-'], body, { timeout })).trim();
     },
+    async comment(url, body, { timeout } = {}) {
+      await gh(['issue', 'comment', githubUrl(url, 'issue'), '--body-file', '-'], body, { timeout });
+    },
   };
 }
 
@@ -70,10 +79,10 @@ export class Findings {
   #submission = Promise.resolve();
   #stopping = false;
 
-  constructor(data, gh = runGh, issueClient = githubIssues(gh)) {
+  constructor(data, gh = runGh, issueClient = githubIssues(gh), submissionContext = () => ({})) {
     this.directory = join(data, 'findings');
-    this.gh = gh;
     this.issueClient = issueClient;
+    this.submissionContext = submissionContext;
     this.dailyFile = join(data, 'automatic-issues.json');
   }
 
@@ -97,8 +106,8 @@ export class Findings {
     const values = await Promise.all(files.filter(file => file.endsWith('.json') && fingerprintPattern.test(file.slice(0, -5)))
       .map(file => readJson(join(this.directory, file))));
     return values.filter(Boolean).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map(({ fingerprint, title, security, status, createdAt, url, automatic }) =>
-        ({ fingerprint, title, security, status, createdAt, url, ...(automatic && { automatic }) }));
+      .map(({ fingerprint, title, security, status, createdAt, url, address, first, automatic }) =>
+        ({ fingerprint, title, security, status, createdAt, url, ...(address && { address, first }), ...(automatic && { automatic }) }));
   }
 
   async show(fingerprint) {
@@ -137,29 +146,46 @@ export class Findings {
     return this.#queueSubmission(() => this.#submit(args, type));
   }
 
+  async #relayFinding(finding, type, { relay, address, contact }) {
+    if (!relay) return;
+    try {
+      const { url, first } = await relay.finding(address, finding, contact);
+      if (typeof first === 'boolean') return { url: githubUrl(url, type), address, first };
+    } catch {
+      // Public filings can fall back to the issue client. Private filings stay local.
+    }
+  }
+
+  async #issueFinding(finding, context, duplicate, options) {
+    const { address, contact } = context;
+    const url = githubUrl(duplicate ?? await this.issueClient.create(finding.title, description(finding, context), options), 'issue');
+    if (duplicate && address) await this.issueClient.comment?.(url, reporterLine(address, contact, true), options);
+    return { url, ...(address && { address, first: !duplicate }) };
+  }
+
   async #submit({ fingerprint, confirmed = false }, type) {
     const finding = await this.show(fingerprint);
     if (finding.security !== (type === 'private')) {
       throw new Error(finding.security ? 'Security findings can only be reported privately.' : 'Use the public issue draft for this finding.');
     }
     if (finding.url || confirmed !== true) {
-      return { ...finding, ...(finding.url ? {} : { preview: description(finding), needsConfirmation: true }) };
+      return { ...finding, ...(finding.url ? {} : { preview: description(finding, this.submissionContext()), needsConfirmation: true }) };
     }
 
-    let url;
-    if (type === 'private') {
-      const result = JSON.parse(await this.gh(['api', '--hostname', 'github.com', '--method', 'POST',
-        'repos/' + repo + '/security-advisories/reports', '--input', '-'],
-      JSON.stringify({ summary: finding.title, description: description(finding) })));
-      url = githubUrl(result.html_url, type);
-    } else {
-      const duplicate = await this.issueClient.find(fingerprint, { state: 'open' });
-      const link = duplicate ?? await this.issueClient.create(finding.title, description(finding));
-      url = githubUrl(link, type);
+    const context = this.submissionContext();
+    let result = await this.#relayFinding(finding, type, context);
+    if (!result) {
+      if (finding.security) return { ...finding, message: 'Private draft saved. The Challenge relay could not file it.' };
+      try {
+        const duplicate = await this.issueClient.find(fingerprint, { state: 'open' });
+        result = await this.#issueFinding(finding, context, duplicate);
+      } catch {
+        return { ...finding, message: 'Draft saved. The relay and GitHub CLI could not file it.' };
+      }
     }
 
     return this.#exclusive(async () => {
-      const filed = { ...await this.show(fingerprint), url, status: type === 'private' ? 'private' : 'filed' };
+      const filed = { ...await this.show(fingerprint), ...result, status: finding.security ? 'private' : 'filed' };
       await writeJson(join(this.directory, fingerprint + '.json'), filed);
       return filed;
     });
@@ -181,7 +207,7 @@ export class Findings {
     const pending = await this.#exclusive(async () => {
       finding = await this.show(finding.fingerprint);
       if (finding.url || finding.automatic?.state === 'pending') return false;
-      await store({ automatic: { state: 'pending', message: 'Waiting for GitHub issue filing.' } });
+      await store({ automatic: { state: 'pending', message: 'Waiting for automatic issue filing.' } });
       return true;
     });
     if (!pending) return;
@@ -190,28 +216,44 @@ export class Findings {
       if (finding.url) return finding;
       const draft = (state, message) => store({ automatic: { state, message } });
       if (this.#stopping) return draft('interrupted', 'Draft saved. Automatic filing was interrupted.');
-      const available = await Promise.resolve().then(() => this.issueClient.available()).catch(() => false);
-      if (!available) return draft('unavailable', 'Draft saved. GitHub CLI is missing or signed out.');
-      try {
-        const duplicate = await this.issueClient.find(finding.fingerprint, { state: 'all', timeout: 5000 });
-        let url = duplicate;
-        if (!url) {
-          const day = new Date().toISOString().slice(0, 10);
-          const usage = await readJson(this.dailyFile);
-          const reserved = usage?.day === day ? usage.reserved : [];
-          if (reserved.includes(finding.fingerprint)) {
-            return draft('unverified', 'Draft saved. An earlier filing attempt could not be verified.');
-          }
-          if (reserved.length >= limit) return draft('limited', 'Draft saved. The daily automatic issue limit was reached.');
-          // A request may create an issue even if the client loses its response.
-          await writeJson(this.dailyFile, { day, reserved: [...reserved, finding.fingerprint] });
-          url = await this.issueClient.create(finding.title, description(finding), { timeout: 5000 });
+      let releaseReservation;
+      const reserve = async () => {
+        const day = new Date().toISOString().slice(0, 10);
+        const usage = await readJson(this.dailyFile);
+        const reserved = usage?.day === day ? usage.reserved : [];
+        if (reserved.includes(finding.fingerprint)) {
+          return ['unverified', 'Draft saved. An earlier filing attempt could not be verified.'];
         }
-        return store({ url: githubUrl(url, 'issue'), status: 'filed', automatic: {
-          state: duplicate ? 'duplicate' : 'filed', message: duplicate ? 'Linked the existing issue.' : 'Opened a GitHub issue.',
+        if (reserved.length >= limit) return ['limited', 'Draft saved. The daily automatic issue limit was reached.'];
+        // A request may create an issue even if the client loses its response.
+        await writeJson(this.dailyFile, { day, reserved: [...reserved, finding.fingerprint] });
+        releaseReservation = () => writeJson(this.dailyFile, { day, reserved });
+      };
+      const filed = async (result, duplicate) => {
+        if (duplicate) await releaseReservation?.();
+        return store({ ...result, status: 'filed', automatic: {
+          state: duplicate ? 'duplicate' : 'filed', message: duplicate ? 'Linked the existing issue.' : 'Filed a GitHub issue.',
         } });
+      };
+      try {
+        const context = this.submissionContext();
+        if (context.relay) {
+          const blocked = await reserve();
+          if (blocked) return draft(...blocked);
+          const result = await this.#relayFinding(finding, 'issue', context);
+          if (result) return await filed(result, !result.first);
+        }
+        const available = await Promise.resolve().then(() => this.issueClient.available()).catch(() => false);
+        if (!available) return draft('unavailable', 'Draft saved. GitHub CLI is missing or signed out.');
+        const options = { state: 'all', timeout: 5000 };
+        const duplicate = await this.issueClient.find(finding.fingerprint, options);
+        if (!duplicate && !releaseReservation) {
+          const blocked = await reserve();
+          if (blocked) return draft(...blocked);
+        }
+        return await filed(await this.#issueFinding(finding, context, duplicate, options), Boolean(duplicate));
       } catch {
-        return draft('failed', 'Draft saved. GitHub could not complete automatic filing.');
+        return draft('failed', 'Draft saved. Automatic filing could not be completed.');
       }
     }).catch(() => {});
   }

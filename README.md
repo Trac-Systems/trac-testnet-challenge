@@ -12,7 +12,8 @@ The Challenge runs as an app in [AgentHub](https://github.com/Trac-Systems/agent
 - **Public testnet (default):** runs a node on the public testnet with your Challenge wallet. Send TNK, become a
   validator (0.30 TNK stake + 0.03 TNK fee) and stop validating again. Every spend needs your confirmation and stays
   within a budget (1 TNK per wallet unless you set another with `--tnk-budget`).
-- **Findings:** turns failed checks into reports with reproduction steps, ready to file.
+- **Findings:** turns failed checks into reports with reproduction steps. The relay credits reports to your
+  Challenge wallet address and works without a GitHub account. Security findings go to private advisories.
 
 ## Get test TNK
 
@@ -23,9 +24,13 @@ The Challenge runs as an app in [AgentHub](https://github.com/Trac-Systems/agent
 
 Mainnet is refused. The Challenge never moves funds on its own beyond the budgets you set.
 
-To become a validator, ask for whitelisting with `challenge_request_whitelist`. It opens an issue in this repository
-with your wallet address; the testnet operator whitelists it and closes the issue. If you agree to the 0.33 TNK stake
+To become a validator, ask for whitelisting with `challenge_request_whitelist`. The relay opens an issue in this
+repository with your wallet address without requiring a GitHub account. The testnet operator whitelists the address
+and closes the issue. If you agree to the 0.33 TNK stake
 and fee when you ask, the Challenge then joins as a validator on its own.
+
+Set optional contact information with `challenge mission settings '{"contact":"tester@example.com"}'` (up to 100
+characters). Contact information accompanies your finding and is visible in public reports.
 
 ## Install
 
