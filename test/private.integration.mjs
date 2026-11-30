@@ -8,7 +8,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { callControl, serve } from '../src/control.mjs';
 import { startRpc } from '../src/node.mjs';
 import { openPrivateNode, PrivateNetwork } from '../src/private-network.mjs';
-import { assertPrivate, waitFor } from '../src/rails.mjs';
+import { amountInUnits, assertPrivate, waitFor } from '../src/rails.mjs';
 import { transfer } from '../src/transactions.mjs';
 import { generateWallet, WalletStore } from '../src/wallet.mjs';
 import { cli, cliPath, scratchDirectory } from './helpers.mjs';
@@ -199,6 +199,7 @@ test('wallet-backed testnet controls authorize spending and confirm writes on pr
     await assert.rejects(call('become_validator', { confirmTnk: '0.33' }), /whitelisted/);
 
     const to = fixture.primary.wallet.address;
+    const recipientBefore = await fixture.primary.getBalance(to);
     const quote = await tool('testnet_quote', { action: 'transfer', to, amount: '0.1' });
     assert.deepEqual(quote, { action: 'transfer', to, amount: '0.1', self: false, fee: '0.03', total: '0.13', unit: 'TNK' });
     assert.equal((await call('testnet_quote', { action: 'transfer', to: address, amount: '0.1' })).total, '0.03');
@@ -213,6 +214,11 @@ test('wallet-backed testnet controls authorize spending and confirm writes on pr
     assert.equal(sent.status, 'confirmed');
     await fixture.confirmed(sent.tx);
     assert.equal((await call('wallet')).balance, '1.87');
+    const received = await fetch(status.rpc + '/v1/balance/' + to + '?confirmed=true', { signal: AbortSignal.timeout(5_000) });
+    assert.equal(received.status, 200);
+    assert.deepEqual(await received.json(), {
+      address: to, balance: (BigInt(recipientBefore.balance) + amountInUnits('0.1')).toString(),
+    });
     await fixture.whitelist(node);
     const approved = await waitFor('signed whitelist approval', async () => {
       const result = await call('status');
