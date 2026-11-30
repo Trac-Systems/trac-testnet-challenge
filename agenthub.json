@@ -3,11 +3,18 @@
   "id": "trac-testnet-challenge",
   "name": "Trac Testnet Challenge",
   "version": "0.2.0",
-  "description": "Run MSB beta checks on a private network and inspect public beta state with a reader.",
+  "description": "Test the Trac Network beta with your agent: private-network checks, public testnet wallet and findings.",
+  "publisher": {
+    "name": "Trac Systems"
+  },
+  "homepage": "https://github.com/Trac-Systems/trac-testnet-challenge",
+  "license": "MIT",
   "toolPrefix": "challenge",
   "source": {
-    "type": "local",
-    "path": "/Applications/MAMP/htdocs/msb-beta-challenge"
+    "type": "github",
+    "repo": "Trac-Systems/trac-testnet-challenge",
+    "tag": "v0.2.0",
+    "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {
     "node": ">=22.13.0",

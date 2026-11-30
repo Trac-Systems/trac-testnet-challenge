@@ -20,5 +20,6 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "trac-msb": "https://codeload.github.com/Trac-Systems/main_settlement_bus/tar.gz/5e4539cb2139bd1ab735192d77e09513a08ffe85",
     "trac-wallet": "2.1.2"
-  }
+  },
+  "license": "MIT"
 }
