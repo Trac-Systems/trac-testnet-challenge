@@ -3,6 +3,8 @@ name: trac-testnet-challenge
 description: Run functional checks against a private MSB network and inspect the public beta as a reader.
 ---
 
+# Trac Testnet Challenge
+
 - Start the Challenge with `challenge start`. Use `challenge status --json` for state and `challenge stop` to shut down.
 - Use `challenge wallet create` or `challenge wallet import` to set up the wallet. Pass the import file as the next argument. Set `CHALLENGE_WALLET_PASSWORD` for password-protected storage. Keep wallet credentials out of tool arguments and results.
 - Use `challenge_network_up` to start a private network and `challenge_mission_list` to pick a mission. All transfers, HTLCs and validator changes belong on a private network.

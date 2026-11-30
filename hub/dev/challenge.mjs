@@ -12,7 +12,7 @@ const STAKE = 0.3;
 const FEE = 0.03;
 const MSB = '0.3.0-beta.4';
 
-export function makeLab(now = Date.now(), seedSeries = []) {
+export function makeChallenge(now = Date.now(), seedSeries = []) {
   return {
     validator: 'validator', since: now - 2 * HOUR, requestedAt: now - 26 * HOUR, reason: null,
     balance: 4.67, peers: 31, epoch: 18204, synced: true, startedAt: now - 5 * HOUR - 12 * MIN,
