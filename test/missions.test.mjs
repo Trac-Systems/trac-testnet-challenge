@@ -4,7 +4,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { callControl, serve } from '../src/control.mjs';
-import { Lab } from '../src/lab.mjs';
+import { Challenge } from '../src/challenge.mjs';
 import { BETA_BOOTSTRAP, readerConfig, waitFor } from '../src/rails.mjs';
 import { cli, scratchDirectory } from './helpers.mjs';
 
@@ -15,15 +15,15 @@ const offlineIssues = {
 };
 
 function source(id, body, budget = {}, imports = '') {
-  const meta = { id, area: 'transactions', label: 'Custom check', description: 'Check private Lab behavior.',
+  const meta = { id, area: 'transactions', label: 'Custom check', description: 'Check private Challenge behavior.',
     budget: { seconds: 15, tnk: '0', writes: 0, peers: 1, ...budget } };
   return imports + '\nexport const meta = ' + JSON.stringify(meta) + ';\nexport async function run(kit) {\n' + body + '\n}';
 }
 
-async function run(lab, id) {
-  await lab.call('mission_run', { id });
-  await lab.missions.active?.done;
-  return (await lab.call('mission_show', { id })).results[0];
+async function run(challenge, id) {
+  await challenge.call('mission_run', { id });
+  await challenge.missions.active?.done;
+  return (await challenge.call('mission_show', { id })).results[0];
 }
 
 function quiet(t) {
@@ -70,7 +70,7 @@ test('CLI saves validated modules, runs them in a child, and keeps the source of
     assert.deepEqual(result.logs, ['checked']);
     assert.equal((await readdir(data)).some(name => name.startsWith('.mission-')), false);
 
-    const reopened = new Lab(data, 'private', { issueClient: offlineIssues });
+    const reopened = new Challenge(data, 'private', { issueClient: offlineIssues });
     await reopened.start();
     assert.equal((await reopened.call('mission_show', { id })).results[0].plugin.sha256, hash);
     await reopened.close();
@@ -85,33 +85,33 @@ test('CLI saves validated modules, runs them in a child, and keeps the source of
 
 test('plugin time and memory limits stop the child and clean up its work directory', async t => {
   const data = await scratchDirectory(t);
-  const lab = new Lab(data, 'private', { issueClient: offlineIssues });
-  await lab.start();
+  const challenge = new Challenge(data, 'private', { issueClient: offlineIssues });
+  await challenge.start();
   try {
     const loop = 'while (true) {}';
-    await lab.call('mission_write', { id: 'loop', source: source('loop', loop, { seconds: 1 }) });
+    await challenge.call('mission_write', { id: 'loop', source: source('loop', loop, { seconds: 1 }) });
     const start = performance.now();
-    const timed = await run(lab, 'loop');
+    const timed = await run(challenge, 'loop');
     assert.equal(timed.state, 'blocked');
     assert.match(timed.message, /time budget/);
     assert.ok(performance.now() - start < 5000);
 
     const allocate = 'const blocks = []; while (true) blocks.push(Array(524288).fill(2));';
-    await lab.call('mission_write', { id: 'memory', source: source('memory', allocate) });
-    const memory = await run(lab, 'memory');
+    await challenge.call('mission_write', { id: 'memory', source: source('memory', allocate) });
+    const memory = await run(challenge, 'memory');
     assert.equal(memory.state, 'fail', memory.message);
     assert.match(memory.message, /memory limit/);
     assert.equal((await readdir(data)).some(name => name.startsWith('.mission-')), false);
   } finally {
-    await lab.close();
+    await challenge.close();
   }
 });
 
 test('custom runs enforce TNK, write and peer limits and refuse public destinations', async t => {
   quiet(t);
   const data = await scratchDirectory(t);
-  const lab = new Lab(data, 'private', { issueClient: offlineIssues });
-  await lab.start();
+  const challenge = new Challenge(data, 'private', { issueClient: offlineIssues });
+  await challenge.start();
   try {
     const id = 'check-rails';
     const program = source(id, `
@@ -145,11 +145,11 @@ test('custom runs enforce TNK, write and peer limits and refuse public destinati
     `, { tnk: '0.10', writes: 1, peers: 2, seconds: 45 },
     "import {createServer} from 'node:net'; import {readFile} from 'node:fs/promises';");
     await writeFile(join(data, 'sentinel'), 'outside the child work directory');
-    await lab.call('mission_write', { id, source: program });
-    await lab.call('mission_settings', { pluginTnkCap: '0.09' });
-    await assert.rejects(lab.call('mission_run', { id, tnk: '1' }), /per-run TNK cap/);
-    await lab.call('mission_settings', { pluginTnkCap: '0.10' });
-    const result = await run(lab, id);
+    await challenge.call('mission_write', { id, source: program });
+    await challenge.call('mission_settings', { pluginTnkCap: '0.09' });
+    await assert.rejects(challenge.call('mission_run', { id, tnk: '1' }), /per-run TNK cap/);
+    await challenge.call('mission_settings', { pluginTnkCap: '0.10' });
+    const result = await run(challenge, id);
     assert.equal(result.state, 'pass', result.message);
     assert.equal(result.cost, '0.03');
     assert.equal(result.writes, 1);
@@ -165,24 +165,24 @@ test('custom runs enforce TNK, write and peer limits and refuse public destinati
     assert.equal(result.evidence.sameAddress, true);
     assert.equal((await readdir(data)).some(name => name.startsWith('private-')), false);
 
-    const reader = new Lab(data, 'testnet', { issueClient: offlineIssues });
-    await assert.rejects(reader.call('mission_run', { id }), /only on a private Lab network/);
-    assert.throws(() => lab.missions.start({ primary: { config: readerConfig('/unused') } }, { id }), /running private/);
+    const reader = new Challenge(data, 'testnet', { issueClient: offlineIssues });
+    await assert.rejects(reader.call('mission_run', { id }), /only on a private Challenge network/);
+    assert.throws(() => challenge.missions.start({ primary: { config: readerConfig('/unused') } }, { id }), /running private/);
     const mainnet = { primary: { config: { networkId: 0, bootstrap: Buffer.from(BETA_BOOTSTRAP, 'hex') } } };
-    assert.throws(() => lab.missions.start(mainnet, { id }), /running private/);
+    assert.throws(() => challenge.missions.start(mainnet, { id }), /running private/);
   } finally {
-    await lab.close();
+    await challenge.close();
   }
 });
 
 test('the kit budgets HTLC settlement at zero TNK and reads signed subnet registration', async t => {
   quiet(t);
   const data = await scratchDirectory(t);
-  const lab = new Lab(data, 'private', { issueClient: offlineIssues });
-  await lab.start();
+  const challenge = new Challenge(data, 'private', { issueClient: offlineIssues });
+  await challenge.start();
   try {
     const id = 'check-escrow';
-    await lab.call('mission_write', { id, source: source(id, `
+    await challenge.call('mission_write', { id, source: source(id, `
       await kit.network.up();
       const { address } = await kit.node(2);
       const { epoch } = await kit.epochs();
@@ -195,13 +195,13 @@ test('the kit budgets HTLC settlement at zero TNK and reads signed subnet regist
       const { bootstrap } = await kit.deploySubnet();
       return { status, metadata, registered: Boolean(await kit.subnet(bootstrap, 2)) };
     `, { seconds: 45, tnk: '0.08', writes: 3, peers: 2 }, "import { createHash } from 'node:crypto';") });
-    const result = await run(lab, id);
+    const result = await run(challenge, id);
     assert.equal(result.state, 'pass', result.message);
     assert.equal(result.cost, '0.08');
     assert.equal(result.writes, 3);
     assert.deepEqual(result.evidence, { status: 'CLAIMED', metadata: 'f0', registered: true });
   } finally {
-    await lab.close();
+    await challenge.close();
   }
 });
 
@@ -217,28 +217,28 @@ test('autopilot runs built-ins first, then accepts functional checks and reports
       return 'https://github.com/Trac-Systems/main_settlement_bus/issues/1';
     },
   };
-  const lab = new Lab(data, 'private', { issueClient });
-  await lab.start();
+  const challenge = new Challenge(data, 'private', { issueClient });
+  await challenge.start();
   try {
-    const { phase } = await lab.call('autopilot', { focus: 'endpoints', seconds: 30, tnk: '0.2' });
+    const { phase } = await challenge.call('autopilot', { focus: 'endpoints', seconds: 30, tnk: '0.2' });
     assert.equal(phase, 'built-ins');
     const progress = await waitFor('the first explore round', () => {
-      const value = lab.missions.autopilotStatus();
+      const value = challenge.missions.autopilotStatus();
       return value.next && value;
     });
-    assert.equal(lab.missions.results[0].mission, 'endpoints');
+    assert.equal(challenge.missions.results[0].mission, 'endpoints');
     assert.equal(progress.phase, 'explore');
     assert.equal(progress.coverage.endpoints, 1);
     assert.equal(progress.rounds, 0);
     assert.equal(progress.remainingTnk, '0.2');
-    assert.match(progress.next.instruction, /lab_findings.*lab_mission_write.*lab_mission_run/);
+    assert.match(progress.next.instruction, /challenge_findings.*challenge_mission_write.*challenge_mission_run/);
     assert.notEqual(progress.next.suggestedAreas[0], 'endpoints');
-    const status = await lab.call('status');
+    const status = await challenge.call('status');
     assert.equal(status.panels.missionProgress.items.find(item => item.label === 'Phase').value, 'Explore');
     assert.equal(status.autopilot.id, progress.id);
 
     const id = 'explore-check';
-    const created = await lab.call('mission_write', { id, source: source(id, `
+    const created = await challenge.call('mission_write', { id, source: source(id, `
       await kit.report({ title: 'Fixture confirmation discrepancy',
         steps: 'Run explore-check on a fresh private fixture.', evidence: 'Synthetic test evidence.' });
       await kit.report({ title: 'Sensitive fixture issue',
@@ -246,31 +246,31 @@ test('autopilot runs built-ins first, then accepts functional checks and reports
       return { ok: false, message: 'Synthetic functional discrepancy.' };
     `) });
     assert.equal(created.autopilot.id, progress.id);
-    assert.equal((await lab.call('mission_run', { id })).mission, id);
+    assert.equal((await challenge.call('mission_run', { id })).mission, id);
     await waitFor('the next explore round', () => {
-      const next = lab.missions.autopilotStatus();
+      const next = challenge.missions.autopilotStatus();
       return next.rounds === 1 && Boolean(next.next);
     });
-    const { results, autopilot } = await lab.call('mission_list');
+    const { results, autopilot } = await challenge.call('mission_list');
     assert.equal(results[0].run, progress.id);
     assert.equal(results[0].reports.length, 2);
     assert.equal(autopilot.coverage.transactions, 1);
-    await waitFor('the fake issue to be recorded', async () => (await lab.findings.list()).some(item => item.status === 'filed'));
+    await waitFor('the fake issue to be recorded', async () => (await challenge.findings.list()).some(item => item.status === 'filed'));
     assert.equal(filed.length, 1);
     assert.match(filed[0].body, /<!-- msb-lab:[a-f0-9]{64} -->/);
-    const privateReport = (await lab.findings.list()).find(item => item.security);
+    const privateReport = (await challenge.findings.list()).find(item => item.security);
     assert.equal(privateReport.status, 'private');
     assert.equal(privateReport.automatic, undefined);
 
-    assert.deepEqual(await lab.call('mission_stop'), { stopped: true });
-    assert.equal(lab.missions.autopilotStatus().reason, 'stopped');
-    await lab.call('mission_settings', { explore: false });
-    await lab.call('autopilot', { focus: 'endpoints', seconds: 20 });
-    await lab.missions.active?.done;
-    assert.equal(lab.missions.autopilotStatus().reason, 'complete');
-    assert.equal(lab.missions.autopilotStatus().rounds, 0);
-    assert.equal(lab.missions.autopilotStatus().next, undefined);
+    assert.deepEqual(await challenge.call('mission_stop'), { stopped: true });
+    assert.equal(challenge.missions.autopilotStatus().reason, 'stopped');
+    await challenge.call('mission_settings', { explore: false });
+    await challenge.call('autopilot', { focus: 'endpoints', seconds: 20 });
+    await challenge.missions.active?.done;
+    assert.equal(challenge.missions.autopilotStatus().reason, 'complete');
+    assert.equal(challenge.missions.autopilotStatus().rounds, 0);
+    assert.equal(challenge.missions.autopilotStatus().next, undefined);
   } finally {
-    await lab.close();
+    await challenge.close();
   }
 });

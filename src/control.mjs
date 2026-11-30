@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { appendFile, link, mkdtemp, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Lab } from './lab.mjs';
+import { Challenge } from './challenge.mjs';
 import { HOST, networkMode, READER_LIMIT_MS } from './rails.mjs';
 import { privateDir, readJson, writeJson } from './storage.mjs';
 
@@ -33,17 +33,17 @@ async function claim(data) {
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       const owner = await readJson(lock);
-      if (processAlive(owner?.pid)) throw new Error('A Lab already owns this data folder.');
+      if (processAlive(owner?.pid)) throw new Error('A Challenge already owns this data folder.');
       const recovery = file(data, 'recover');
       let guard;
       try {
         guard = await open(recovery, 'wx', 0o600);
         const current = await readJson(lock);
-        if (processAlive(current?.pid)) throw new Error('A Lab already owns this data folder.');
+        if (processAlive(current?.pid)) throw new Error('A Challenge already owns this data folder.');
         await rm(lock, { force: true });
         await link(candidate, lock);
       } catch (cause) {
-        if (cause.code === 'EEXIST') throw new Error('A Lab is starting in this data folder.');
+        if (cause.code === 'EEXIST') throw new Error('A Challenge is starting in this data folder.');
         throw cause;
       } finally {
         if (guard) {
@@ -92,7 +92,7 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
     pendingLog = pendingLog.then(() => appendFile(logPath(data), new Date().toISOString() + ' ' + message + '\n', { mode: 0o600 }))
       .catch(() => {});
   };
-  const lab = new Lab(data, mode, { gh, issueClient, log });
+  const challenge = new Challenge(data, mode, { gh, issueClient, log });
   const bearer = Buffer.from('Bearer ' + token);
   const lifecycle = new AbortController();
   let closing;
@@ -101,7 +101,7 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
   let stopped;
   const done = new Promise(resolve => { stopped = resolve; });
   const server = createServer(async (req, res) => {
-    if (!authorized(req, bearer)) return render(res, 401, { error: 'Lab control access is required.' });
+    if (!authorized(req, bearer)) return render(res, 401, { error: 'Challenge control access is required.' });
     if (req.method !== 'POST' || req.url !== '/call') return render(res, 404, { error: 'Control route not found.' });
     try {
       const { name, args } = await readBody(req);
@@ -109,7 +109,7 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
         res.once('finish', stop);
         return render(res, 200, { stopping: true });
       }
-      render(res, 200, await lab.call(name, args));
+      render(res, 200, await challenge.call(name, args));
     } catch (error) {
       render(res, 400, { error: error.message });
     }
@@ -125,8 +125,8 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
         server.close(error => error ? reject(error) : resolve())) : Promise.resolve();
       server.closeAllConnections();
       await closeServer;
-      await lab.close();
-      log('Lab stopped.');
+      await challenge.close();
+      log('Challenge stopped.');
     } finally {
       clearTimeout(readerTimer);
       clearTimeout(stopTimeout);
@@ -146,13 +146,13 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
     });
     void closing.catch(() => {
       process.exitCode = 1;
-      log('Lab cleanup failed.');
+      log('Challenge cleanup failed.');
     });
     return closing;
   }
 
   const startup = (async () => {
-    await lab.start();
+    await challenge.start();
     lifecycle.signal.throwIfAborted();
     const listening = once(server, 'listening');
     server.listen(0, HOST);
@@ -168,7 +168,7 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
       await rm(stage, { force: true });
     }
     await writeJson(file(data, 'info'), { pid: process.pid, port, mode });
-    log('Lab started in ' + mode + ' mode.');
+    log('Challenge started in ' + mode + ' mode.');
     return port;
   })();
   if (installSignals) {
@@ -184,7 +184,7 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
     const port = await startup;
     return { port, done, close: stop };
   } catch (error) {
-    log('Lab startup failed.');
+    log('Challenge startup failed.');
     await stop().catch(() => {});
     throw error;
   }
@@ -193,13 +193,13 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
 export async function callControl(data, name, args = {}, { fetcher = fetch, timeout = 150_000 } = {}) {
   const info = await readJson(file(data, 'info'));
   if (!info || !Number.isInteger(info.port) || info.port < 1 || info.port > 65535 || !processAlive(info.pid)) {
-    throw new Error('The Lab is not running.');
+    throw new Error('The Challenge is not running.');
   }
   const token = (await readFile(file(data, 'token'), 'utf8').catch(error => {
-    if (error.code === 'ENOENT') throw new Error('The Lab is not running.');
+    if (error.code === 'ENOENT') throw new Error('The Challenge is not running.');
     throw error;
   })).trim();
-  if (!tokenPattern.test(token)) throw new Error('Could not read the Lab control token.');
+  if (!tokenPattern.test(token)) throw new Error('Could not read the Challenge control token.');
   let response;
   try {
     response = await fetcher('http://' + HOST + ':' + info.port + '/call', { method: 'POST', redirect: 'error',
@@ -207,11 +207,11 @@ export async function callControl(data, name, args = {}, { fetcher = fetch, time
       body: JSON.stringify({ name, args }), signal: AbortSignal.timeout(timeout),
     });
   } catch (error) {
-    if (error.cause?.code === 'ECONNREFUSED') throw new Error('The Lab is not running.');
-    throw new Error(error.name === 'TimeoutError' ? 'The Lab control request timed out.' : 'Could not reach the Lab control service.');
+    if (error.cause?.code === 'ECONNREFUSED') throw new Error('The Challenge is not running.');
+    throw new Error(error.name === 'TimeoutError' ? 'The Challenge control request timed out.' : 'Could not reach the Challenge control service.');
   }
   const output = await response.json();
-  if (!response.ok) throw new Error(output.error || 'The Lab control request failed.');
+  if (!response.ok) throw new Error(output.error || 'The Challenge control request failed.');
   return output;
 }
 
@@ -222,5 +222,5 @@ export async function waitForControl(data, child, timeout = 15_000) {
     try { return await callControl(data, 'status', {}, { timeout: 500 }); } catch {}
     await delay(100);
   }
-  throw new Error('The Lab did not start. Check lab logs for details.');
+  throw new Error('The Challenge did not start. Check challenge logs for details.');
 }

@@ -11,16 +11,17 @@ const performanceOptions = { long: boolean, p95Ms: integer, errorPercent: { type
 const timeOptions = { seconds: integer, minutes: { type: 'number' }, tnk: string };
 const missionOptions = { ...timeOptions, writesPerSecond: integer, ...performanceOptions };
 const notices = { read: { readOnlyHint: true }, local: { openWorldHint: false } };
+const toolPrefix = 'challenge_';
 const specs = [
-  ['status', 'Read the Lab status.', {}, [], 'read'],
+  ['status', 'Read the Challenge status.', {}, [], 'read'],
   ['wallet', 'Read the wallet address and confirmed balance.', {}, [], 'read'],
-  ['faucet_link', 'Check how this Lab session is funded.', {}, [], 'read'],
+  ['faucet_link', 'Check how this Challenge session is funded.', {}, [], 'read'],
   ['node_status', 'Read MSB replication and node status.', {}, [], 'read'],
   ['validator_status', 'Read the wallet’s validator role.', {}, [], 'read'],
-  ['validator_request_whitelist', 'Queue a whitelist request in the private Lab.', {}, [], 'local'],
+  ['validator_request_whitelist', 'Queue a whitelist request on the private network.', {}, [], 'local'],
   ['validator_join', 'Join as a validator on the private network.', { peer: integer }, [], 'local'],
   ['validator_leave', 'Leave the validator role on the private network.', { peer: integer }, [], 'local'],
-  ['request_whitelist', 'Queue a whitelist request in the private Lab.', {}, [], 'local'],
+  ['request_whitelist', 'Queue a whitelist request on the private network.', {}, [], 'local'],
   ['check_whitelist', 'Check the wallet’s whitelist status.', {}, [], 'read'],
   ['become_validator', 'Join as a validator on the private network.', {}, [], 'local'],
   ['unstake', 'Leave the validator role on the private network.', {}, [], 'local'],
@@ -50,20 +51,20 @@ const specs = [
   ['network_down', 'Shut down the private network and discard its temporary ledger.', {}, [], 'local'],
   ['network_status', 'Read the private network status.', {}, [], 'read'],
   ['findings', 'List local findings.', {}, [], 'read'],
-  ['finding_create', 'Save a finding with a private Lab mission and evidence.', {
+  ['finding_create', 'Save a finding with a private Challenge mission and evidence.', {
     title: string, repro: { type: 'object', properties: { mission: string, steps: string }, required: ['mission', 'steps'], additionalProperties: false },
     evidence: string, security: boolean,
   }, ['title', 'repro', 'evidence'], 'local'],
   ['finding_show', 'Read a local finding and its reproduction steps.', { fingerprint: hash }, ['fingerprint'], 'read'],
-  ['finding_file', 'Preview the public issue. The operator submits it with the Lab CLI.', { fingerprint: hash }, ['fingerprint'], 'read'],
-  ['finding_report_private', 'Preview the private report. The operator submits it with the Lab CLI.', { fingerprint: hash }, ['fingerprint'], 'read'],
+  ['finding_file', 'Preview the public issue. The operator submits it with the Challenge CLI.', { fingerprint: hash }, ['fingerprint'], 'read'],
+  ['finding_report_private', 'Preview the private report. The operator submits it with the Challenge CLI.', { fingerprint: hash }, ['fingerprint'], 'read'],
   ['repro', 'Run the recorded functional mission on the private network.', { fingerprint: hash }, ['fingerprint'], 'local'],
 ];
 
 export function makeMcp(call) {
-  const server = new Server({ name: 'msb-beta-lab', version: '0.1.0' }, { capabilities: { tools: {} } });
+  const server = new Server({ name: 'trac-testnet-challenge', version: '0.2.0' }, { capabilities: { tools: {} } });
   const tools = specs.map(([name, description, properties, required, hint]) => ({
-    name: 'lab_' + name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false },
+    name: toolPrefix + name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false },
     annotations: notices[hint],
   }));
 
@@ -71,7 +72,7 @@ export function makeMcp(call) {
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     try {
       const tool = tools.find(tool => tool.name === params.name);
-      if (!tool) throw new Error('Unknown Lab tool.');
+      if (!tool) throw new Error('Unknown Challenge tool.');
       const args = params.arguments ?? {};
       const { properties, required } = tool.inputSchema;
       if (required.some(key => !Object.hasOwn(args, key)) || Object.keys(args).some(key => !Object.hasOwn(properties, key))) {
@@ -84,7 +85,7 @@ export function makeMcp(call) {
             typeof value === schema.type;
         if (!valid || (schema.pattern && !new RegExp(schema.pattern).test(value))) throw new Error('Check the value of ' + key + '.');
       }
-      const result = await call(tool.name.slice(4), args);
+      const result = await call(tool.name.slice(toolPrefix.length), args);
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: error.message }] };

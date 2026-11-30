@@ -1,6 +1,6 @@
-// MSB Beta Lab for the mock hub: one real MSB node on the beta testnet, the tester's wallet, the validator state
+// Trac Testnet Challenge for the mock hub: one real MSB node on the beta testnet, the tester's wallet, the validator state
 // machine, the test areas, findings and a private network for heavy tests. The hub only draws declared panels;
-// everything Lab-specific here is data (see page/API.md: kv, status, checks, tabs).
+// everything Challenge-specific here is data (see page/API.md: kv, status, checks, tabs).
 // Invented values. The address is not a real wallet.
 
 const MIN = 60_000;
@@ -61,43 +61,43 @@ const dur = (ms) => {
 };
 const STEPS = ['Not listed', 'Requested', 'Whitelisted', 'Validator'];
 const COST = fmt(STAKE + FEE);
-const becomeAction = (lab, label = 'Become a validator') => ({
-  label, tool: 'lab_become_validator', args: {}, primary: true,
+const becomeAction = (challenge, label = 'Become a validator') => ({
+  label, tool: 'challenge_become_validator', args: {}, primary: true,
   money: { value: COST, unit: 'TNK', text: `Stakes ${fmt(STAKE)} TNK and pays a ${fmt(FEE)} TNK fee from your test wallet.` },
-  disabled: lab.balance < STAKE + FEE ? `Needs ${COST} TNK. Get test TNK first.` : undefined,
+  disabled: challenge.balance < STAKE + FEE ? `Needs ${COST} TNK. Get test TNK first.` : undefined,
 });
 
-export function validatorPanel(lab, now = Date.now()) {
+export function validatorPanel(challenge, now = Date.now()) {
   const base = {
     steps: STEPS,
-    tip: `Validating is one part of the Lab, not the core. A validator stakes ${fmt(STAKE)} TNK, pays a ${fmt(FEE)} TNK fee and signs on the beta testnet.`,
+    tip: `Validating is one part of the Challenge, not the core. A validator stakes ${fmt(STAKE)} TNK, pays a ${fmt(FEE)} TNK fee and signs on the beta testnet.`,
   };
   const s = {
-    none: { label: 'Not whitelisted', step: 0, text: 'Trac whitelists testers by hand before they can validate.', action: { label: 'Request whitelisting', tool: 'lab_request_whitelist', args: {}, primary: true } },
-    requested: { label: 'Whitelist requested', tone: 'info', step: 1, busy: true, since: lab.requestedAt, text: 'Trac reviews requests by hand, usually within a day.', action: { label: 'Check again', tool: 'lab_check_whitelist', args: {} } },
-    whitelisted: { label: 'Whitelisted', tone: 'info', step: 2, since: lab.since, text: `Ready. Staking locks ${fmt(STAKE)} TNK until you stop.`, action: becomeAction(lab) },
+    none: { label: 'Not whitelisted', step: 0, text: 'Trac whitelists testers by hand before they can validate.', action: { label: 'Request whitelisting', tool: 'challenge_request_whitelist', args: {}, primary: true } },
+    requested: { label: 'Whitelist requested', tone: 'info', step: 1, busy: true, since: challenge.requestedAt, text: 'Trac reviews requests by hand, usually within a day.', action: { label: 'Check again', tool: 'challenge_check_whitelist', args: {} } },
+    whitelisted: { label: 'Whitelisted', tone: 'info', step: 2, since: challenge.since, text: `Ready. Staking locks ${fmt(STAKE)} TNK until you stop.`, action: becomeAction(challenge) },
     joining: { label: 'Joining…', tone: 'info', step: 3, busy: true, text: 'Stake sent. Waiting for the next epoch.' },
     validator: {
-      label: 'Validator', tone: 'ok', step: 3, since: lab.since,
+      label: 'Validator', tone: 'ok', step: 3, since: challenge.since,
       facts: [{ label: 'Stake', value: `${fmt(STAKE)} TNK` }, { label: 'Fee paid', value: `${fmt(FEE)} TNK` }],
-      action: { label: 'Stop validating', tool: 'lab_unstake', args: {}, confirm: `Your ${fmt(STAKE)} TNK stake comes back after this epoch. The fee does not.` },
+      action: { label: 'Stop validating', tool: 'challenge_unstake', args: {}, confirm: `Your ${fmt(STAKE)} TNK stake comes back after this epoch. The fee does not.` },
     },
-    downgraded: { label: 'Downgraded', tone: 'warn', step: 2, off: true, since: lab.since, text: lab.reason || 'Your node was offline for 12 of the last 50 epochs. Stake returned.', action: becomeAction(lab, 'Become a validator again') },
-    banned: { label: 'Banned', tone: 'bad', step: 3, off: true, since: lab.since, text: lab.reason || `Your node signed two different blocks in epoch 18,190. The ${fmt(STAKE)} TNK stake is kept.`, action: { label: 'Save as a finding', tool: 'lab_save_finding', args: { from: 'ban' }, primary: true } },
-  }[lab.validator];
+    downgraded: { label: 'Downgraded', tone: 'warn', step: 2, off: true, since: challenge.since, text: challenge.reason || 'Your node was offline for 12 of the last 50 epochs. Stake returned.', action: becomeAction(challenge, 'Become a validator again') },
+    banned: { label: 'Banned', tone: 'bad', step: 3, off: true, since: challenge.since, text: challenge.reason || `Your node signed two different blocks in epoch 18,190. The ${fmt(STAKE)} TNK stake is kept.`, action: { label: 'Save as a finding', tool: 'challenge_save_finding', args: { from: 'ban' }, primary: true } },
+  }[challenge.validator];
   const sinceIso = s.since ? new Date(s.since).toISOString() : undefined;
-  return { type: 'status', title: 'Validator', data: { ...base, ...s, state: lab.validator, since: sinceIso, sinceText: s.since ? dur(now - s.since) : undefined } };
+  return { type: 'status', title: 'Validator', data: { ...base, ...s, state: challenge.validator, since: sinceIso, sinceText: s.since ? dur(now - s.since) : undefined } };
 }
 
-export function labSummary(lab) {
-  const run = lab.areas.filter((a) => a.total && ['pass', 'fail', 'running'].includes(a.state)); // only areas that ran
+export function challengeSummary(challenge) {
+  const run = challenge.areas.filter((a) => a.total && ['pass', 'fail', 'running'].includes(a.state)); // only areas that ran
   const passed = run.reduce((n, a) => n + a.passed, 0);
   const total = run.reduce((n, a) => n + a.total, 0);
-  const v = { none: 'Not whitelisted', requested: 'Whitelist requested', whitelisted: 'Whitelisted', joining: 'Joining', validator: 'Validator', downgraded: 'Downgraded', banned: 'Banned' }[lab.validator];
+  const v = { none: 'Not whitelisted', requested: 'Whitelist requested', whitelisted: 'Whitelisted', joining: 'Joining', validator: 'Validator', downgraded: 'Downgraded', banned: 'Banned' }[challenge.validator];
   return {
     keyNumber: {
       label: v, value: passed, of: total, unit: 'passed today',
-      segments: lab.areas.map((a) => ({ label: a.label, tone: TONE[a.state], text: STATE_WORD[a.state] })),
+      segments: challenge.areas.map((a) => ({ label: a.label, tone: TONE[a.state], text: STATE_WORD[a.state] })),
     },
     trend: [],
   };
@@ -105,25 +105,25 @@ export function labSummary(lab) {
 const TONE = { pass: 'ok', fail: 'bad', running: 'info', blocked: 'off', idle: 'off' };
 const STATE_WORD = { pass: 'passed', fail: 'failing', running: 'running', blocked: 'waiting', idle: 'not run' };
 
-export function labDetail(lab, now = Date.now()) {
-  const low = lab.balance < 1;
+export function challengeDetail(challenge, now = Date.now()) {
+  const low = challenge.balance < 1;
   const findingsOpen = openFindings();
   const node = (full) => ({
     type: 'kv', title: full ? 'Your node' : 'Node', tab: full ? 'node' : undefined,
     data: {
       tip: full ? undefined : 'Your own MSB node on the beta testnet. Every test uses it unless it says otherwise.',
-      lead: lab.synced ? { value: 'Synced', tone: 'ok', dot: true } : { value: 'Syncing…', tone: 'info', dot: true },
+      lead: challenge.synced ? { value: 'Synced', tone: 'ok', dot: true } : { value: 'Syncing…', tone: 'info', dot: true },
       more: full ? undefined : { label: 'Details', tab: 'node' },
       items: [
         { label: 'Network', value: 'Beta testnet' },
-        { label: 'Peers', value: String(lab.peers), mono: true },
+        { label: 'Peers', value: String(challenge.peers), mono: true },
         { label: 'MSB', value: MSB, mono: true },
-        { label: 'Epoch', value: lab.epoch.toLocaleString('en-US'), mono: true },
+        { label: 'Epoch', value: challenge.epoch.toLocaleString('en-US'), mono: true },
         ...(full ? [
-          { label: 'Running for', value: dur(now - lab.startedAt) },
+          { label: 'Running for', value: dur(now - challenge.startedAt) },
           { label: 'HTTP API', value: '127.0.0.1:5001', mono: true, copy: 'http://127.0.0.1:5001' },
           { label: 'RPC', value: '127.0.0.1:5002', mono: true, copy: 'ws://127.0.0.1:5002' },
-          { label: 'Node folder', value: '~/.msb-lab/beta-node', mono: true, copy: '~/.msb-lab/beta-node' },
+          { label: 'Node folder', value: '~/.trac-testnet-challenge/node', mono: true, copy: '~/.trac-testnet-challenge/node' },
         ] : []),
       ],
     },
@@ -135,9 +135,9 @@ export function labDetail(lab, now = Date.now()) {
       { id: 'findings', label: 'Findings', count: findingsOpen.length || undefined, tone: 'bad' },
     ],
     status: {
-      network: 'beta testnet', msb: MSB, synced: lab.synced, peers: lab.peers, epoch: lab.epoch,
-      wallet: { address: ADDRESS, balance: fmt(lab.balance), unit: 'TNK' },
-      validator: { state: lab.validator, stake: lab.validator === 'validator' ? fmt(STAKE) : '0.00', since: lab.since ? new Date(lab.since).toISOString() : null },
+      network: 'beta testnet', msb: MSB, synced: challenge.synced, peers: challenge.peers, epoch: challenge.epoch,
+      wallet: { address: ADDRESS, balance: fmt(challenge.balance), unit: 'TNK' },
+      validator: { state: challenge.validator, stake: challenge.validator === 'validator' ? fmt(STAKE) : '0.00', since: challenge.since ? new Date(challenge.since).toISOString() : null },
       mode: 'autopilot',
     },
     panels: [
@@ -146,16 +146,16 @@ export function labDetail(lab, now = Date.now()) {
       {
         type: 'kv', title: 'Wallet', data: {
           tip: 'Your own test wallet. Test TNK has no value; the faucet gives 5 TNK per claim.',
-          lead: { value: fmt(lab.balance), unit: 'TNK', tone: low ? 'warn' : undefined, caption: low ? 'Low. Tests that send TNK wait.' : 'test TNK · beta testnet' },
+          lead: { value: fmt(challenge.balance), unit: 'TNK', tone: low ? 'warn' : undefined, caption: low ? 'Low. Tests that send TNK wait.' : 'test TNK · beta testnet' },
           items: [{ label: 'Address', value: ADDRESS, mono: true, copy: ADDRESS, short: true }],
           link: { label: 'Get test TNK', href: FAUCET, primary: low },
         },
       },
-      validatorPanel(lab, now),
+      validatorPanel(challenge, now),
       {
         type: 'checks', title: 'Test areas', data: {
-          tip: 'What the Lab tested today and how it went. Click an area for its missions.',
-          items: lab.areas.map((a) => ({
+          tip: 'What the Challenge tested today and how it went. Click an area for its missions.',
+          items: challenge.areas.map((a) => ({
             id: a.id, label: a.label, state: a.state, passed: a.passed, total: a.total, text: a.text, tip: a.tip,
             lastRun: a.lastRun ? new Date(a.lastRun).toISOString() : undefined, tab: a.state === 'fail' ? 'findings' : 'missions',
           })),
@@ -170,18 +170,18 @@ export function labDetail(lab, now = Date.now()) {
             { name: 'focus', label: 'Focus', type: 'select', options: ['Everything', 'HTLC', 'Transactions', 'Endpoints', 'Validating', 'Private network load'], value: 'Everything' },
             { name: 'load', label: 'Load', type: 'select', options: ['Low', 'Normal', 'Heavy (private network)'], value: 'Normal' },
           ],
-          submit: { label: 'Send to agent', to: 'inbox', template: 'Lab: focus on {focus}, {load} load.' },
+          submit: { label: 'Send to agent', to: 'inbox', template: 'Challenge: focus on {focus}, {load} load.' },
         },
       },
 
       // Node tab
       node(true),
-      { type: 'chart', title: 'Confirm time', tab: 'node', data: { unit: 's', window: '30 min', tip: 'Time from sending a transaction to your node until it is confirmed on the beta testnet.', series: [{ name: 'confirm', points: lab.confirm }] } },
+      { type: 'chart', title: 'Confirm time', tab: 'node', data: { unit: 's', window: '30 min', tip: 'Time from sending a transaction to your node until it is confirmed on the beta testnet.', series: [{ name: 'confirm', points: challenge.confirm }] } },
       {
         type: 'timeline', title: 'Node events', tab: 'node', data: {
           items: [
-            { at: iso(now - 4 * MIN), text: `Epoch ${lab.epoch.toLocaleString('en-US')} started. ${lab.peers} peers agree on the time.`, kind: 'app' },
-            ...(lab.validator === 'validator' ? [{ at: new Date(lab.since).toISOString(), text: `Became a validator. Staked ${fmt(STAKE)} TNK, paid a ${fmt(FEE)} TNK fee.`, kind: 'money' }] : []),
+            { at: iso(now - 4 * MIN), text: `Epoch ${challenge.epoch.toLocaleString('en-US')} started. ${challenge.peers} peers agree on the time.`, kind: 'app' },
+            ...(challenge.validator === 'validator' ? [{ at: new Date(challenge.since).toISOString(), text: `Became a validator. Staked ${fmt(STAKE)} TNK, paid a ${fmt(FEE)} TNK fee.`, kind: 'money' }] : []),
             { at: iso(now - 2 * HOUR - 20 * MIN), text: 'Trac whitelisted this node.', kind: 'app' },
             { at: iso(now - 5 * HOUR), text: 'Synced with the beta testnet.', kind: 'app' },
             { at: iso(now - 5 * HOUR - 10 * MIN), text: 'Received 5.00 TNK from the faucet.', kind: 'money' },
@@ -197,7 +197,7 @@ export function labDetail(lab, now = Date.now()) {
           items: [
             { label: 'Nodes', value: '3', mono: true },
             { label: 'Indexers', value: '4', mono: true },
-            { label: 'Load', value: `${lab.load[lab.load.length - 1][1]} tx/s`, mono: true },
+            { label: 'Load', value: `${challenge.load[challenge.load.length - 1][1]} tx/s`, mono: true },
             { label: 'MSB', value: MSB, mono: true },
           ],
         },
@@ -215,7 +215,7 @@ export function labDetail(lab, now = Date.now()) {
           ],
         },
       },
-      { type: 'chart', title: 'Private network load', tab: 'missions', data: { unit: 'tx/s', window: '30 min', series: [{ name: 'tx/s', points: lab.load }] } },
+      { type: 'chart', title: 'Private network load', tab: 'missions', data: { unit: 'tx/s', window: '30 min', series: [{ name: 'tx/s', points: challenge.load }] } },
 
       // Findings tab
       {
@@ -224,7 +224,7 @@ export function labDetail(lab, now = Date.now()) {
           empty: 'Nothing to file.', items: findingsOpen,
         },
       },
-      { type: 'list', title: 'Filed', tab: 'findings', wide: true, data: { items: lab.filed } },
+      { type: 'list', title: 'Filed', tab: 'findings', wide: true, data: { items: challenge.filed } },
     ],
   };
 }
@@ -237,12 +237,12 @@ function openFindings() {
       text: 'HTLC · reproduced 3 of 3',
       detail: {
         text: 'A node that finished syncing within the last epoch accepts a refund whose deadline is the next epoch. Other nodes reject it.',
-        code: 'msb-lab repro f-0193 --seed 0x7c1e…a94f\nexpected  REFUND_TOO_EARLY on all nodes\nactual    node-3 accepted at epoch 18,204 (deadline 18,205)',
+        code: 'challenge findings repro f-0193 --seed 0x7c1e…a94f\nexpected  REFUND_TOO_EARLY on all nodes\nactual    node-3 accepted at epoch 18,204 (deadline 18,205)',
         note: 'Matches no open issue.',
       },
       actions: [
-        { label: 'Report privately', tool: 'lab_report_private', args: { finding: 'f-0193' }, primary: true, tip: 'Anything that could let someone take or keep funds goes into a private report, never a public issue.' },
-        { label: 'Keep as draft', tool: 'lab_keep_draft', args: { finding: 'f-0193' } },
+        { label: 'Report privately', tool: 'challenge_report_private', args: { finding: 'f-0193' }, primary: true, tip: 'Anything that could let someone take or keep funds goes into a private report, never a public issue.' },
+        { label: 'Keep as draft', tool: 'challenge_keep_draft', args: { finding: 'f-0193' } },
       ],
     },
     {
@@ -250,56 +250,56 @@ function openFindings() {
       text: 'Private network · reproduced 2 of 2',
       detail: {
         text: 'Matches open issue #412. Adds a "reproduced again" comment with this run\'s data instead of a new issue.',
-        code: 'msb-lab repro f-0194 --seed 0x41b0…02dd\np95 confirm  9.8 s   (beta.3: 2.6 s)\nload         380 tx/s, 60 % HTLC claims',
+        code: 'challenge findings repro f-0194 --seed 0x41b0…02dd\np95 confirm  9.8 s   (beta.3: 2.6 s)\nload         380 tx/s, 60 % HTLC claims',
       },
       actions: [
-        { label: 'Add to #412', tool: 'lab_file_issue', args: { finding: 'f-0194', issue: 412 }, primary: true },
-        { label: 'Keep as draft', tool: 'lab_keep_draft', args: { finding: 'f-0194' } },
+        { label: 'Add to #412', tool: 'challenge_file_issue', args: { finding: 'f-0194', issue: 412 }, primary: true },
+        { label: 'Keep as draft', tool: 'challenge_keep_draft', args: { finding: 'f-0194' } },
       ],
     },
   ];
 }
 
-// Panel buttons for the Lab. Returns { status, body } for the hub's /call answer. `later(fn, ms)` schedules the
+// Panel buttons for the Challenge. Returns { status, body } for the hub's /call answer. `later(fn, ms)` schedules the
 // next state, `log(entry)` writes Activity. Money actions must carry the confirmed amount.
-export function labCall(lab, { tool, args = {}, confirm }, { later, log, step }) {
+export function challengeCall(challenge, { tool, args = {}, confirm }, { later, log, step }) {
   const now = Date.now();
-  const action = validatorPanel(lab, now).data.action;
+  const action = validatorPanel(challenge, now).data.action;
   const declared = action && action.tool === tool ? action : null;
   if (declared?.money && (!confirm || confirm.value !== declared.money.value || confirm.unit !== declared.money.unit)) {
     return { status: 409, body: { ok: false, message: `Confirm ${declared.money.value} ${declared.money.unit} first.` } };
   }
   if (declared?.disabled) return { status: 409, body: { ok: false, message: declared.disabled } };
   switch (tool) {
-    case 'lab_request_whitelist':
-      if (lab.validator !== 'none') break;
-      lab.validator = 'requested'; lab.requestedAt = now;
+    case 'challenge_request_whitelist':
+      if (challenge.validator !== 'none') break;
+      challenge.validator = 'requested'; challenge.requestedAt = now;
       log({ kind: 'user', text: 'You asked Trac to whitelist your node.' });
       later(() => {
-        lab.validator = 'whitelisted'; lab.since = Date.now();
+        challenge.validator = 'whitelisted'; challenge.since = Date.now();
         log({ kind: 'app', text: 'Trac whitelisted your node. You can become a validator.' });
       }, step * 2);
       return ok('Request sent to Trac.');
-    case 'lab_check_whitelist':
-      return ok(lab.validator === 'requested' ? 'Still waiting for Trac.' : 'Up to date.');
-    case 'lab_become_validator':
-      lab.balance = +(lab.balance - STAKE - FEE).toFixed(2);
-      lab.validator = 'joining';
+    case 'challenge_check_whitelist':
+      return ok(challenge.validator === 'requested' ? 'Still waiting for Trac.' : 'Up to date.');
+    case 'challenge_become_validator':
+      challenge.balance = +(challenge.balance - STAKE - FEE).toFixed(2);
+      challenge.validator = 'joining';
       log({ kind: 'money', text: `You staked ${fmt(STAKE)} TNK and paid a ${fmt(FEE)} TNK fee to become a validator.`, amount: `${COST} TNK` });
       later(() => {
-        lab.validator = 'validator'; lab.since = Date.now();
+        challenge.validator = 'validator'; challenge.since = Date.now();
         log({ kind: 'app', text: 'Your node is a validator from this epoch on.' });
       }, step);
       return ok(`Staked ${fmt(STAKE)} TNK. Joining at the next epoch.`);
-    case 'lab_unstake':
-      lab.validator = 'whitelisted'; lab.since = now; lab.balance = +(lab.balance + STAKE).toFixed(2);
+    case 'challenge_unstake':
+      challenge.validator = 'whitelisted'; challenge.since = now; challenge.balance = +(challenge.balance + STAKE).toFixed(2);
       log({ kind: 'money', text: `You stopped validating. ${fmt(STAKE)} TNK stake returned.`, amount: `${fmt(STAKE)} TNK` });
       return ok(`Stopped. ${fmt(STAKE)} TNK comes back after this epoch.`);
-    case 'lab_save_finding':
+    case 'challenge_save_finding':
       log({ kind: 'finding', text: 'Saved a finding: validator banned for conflicting signatures.' });
       return ok('Saved as a finding.');
     default:
-      return null; // not a Lab state tool; the hub's generic handler answers
+      return null; // not a Challenge state tool; the hub's generic handler answers
   }
   return ok('Nothing to do.');
 }

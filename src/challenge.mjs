@@ -13,7 +13,7 @@ import { readJson, writeJson } from './storage.mjs';
 import { htlc, transfer } from './transactions.mjs';
 import { WalletStore } from './wallet.mjs';
 
-export class Lab {
+export class Challenge {
   #tail = Promise.resolve();
   #closing = false;
 
@@ -77,7 +77,7 @@ export class Lab {
   }
 
   #private(requireNetwork = true) {
-    if (this.mode !== 'private') throw new Error('This operation is available only on a private Lab network.');
+    if (this.mode !== 'private') throw new Error('This operation is available only on a private Challenge network.');
     if (requireNetwork && !this.network) throw new Error('Start the private network first.');
     return this.network;
   }
@@ -90,7 +90,7 @@ export class Lab {
 
   #mutate(work) {
     return this.#exclusive(() => {
-      if (this.#closing) throw new Error('The Lab is stopping.');
+      if (this.#closing) throw new Error('The Challenge is stopping.');
       if (this.missions.active) throw new Error('Wait for the running mission to finish.');
       return work();
     });
@@ -99,7 +99,7 @@ export class Lab {
   async #up(args) {
     this.#private(false);
     if (this.network) return this.#networkStatus();
-    // The private network only uses local Lab coins, so a first start may create the wallet.
+    // The private network only uses local Challenge coins, so a first start may create the wallet.
     if (!existsSync(this.walletStore.path)) await this.walletStore.create();
     const wallet = await this.walletStore.load();
     const network = new PrivateNetwork(this.data, wallet, { peers: args.peers });
@@ -124,7 +124,7 @@ export class Lab {
 
   async #requestWhitelist() {
     this.#private(false);
-    if (!this.address) throw new Error('Create or import a Lab wallet first.');
+    if (!this.address) throw new Error('Create or import a Challenge wallet first.');
     const queue = await readJson(this.whitelistQueue, []);
     const existing = queue.find(item => item.address === this.address);
     if (existing) return existing;
@@ -141,7 +141,7 @@ export class Lab {
   }
 
   async call(name, args = {}) {
-    if (this.#closing) throw new Error('The Lab is stopping.');
+    if (this.#closing) throw new Error('The Challenge is stopping.');
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
     switch (name) {
       case 'status': return this.status();
@@ -155,13 +155,13 @@ export class Lab {
         });
       case 'faucet_link':
         return this.mode === 'testnet' ? { available: true, url: testnetFaucet }
-          : { available: false, message: 'The private admin funds Lab wallets.' };
+          : { available: false, message: 'The private admin funds Challenge wallets.' };
       case 'node_status': return nodeStatus(this.localNode, this.mode, this.rpc);
       case 'epochs':
-        if (!this.localNode) throw new Error('Start a Lab node first.');
+        if (!this.localNode) throw new Error('Start a Challenge node first.');
         return { epoch: await this.localNode.getCurrentEpoch(), consensus: await this.localNode.getConsensusConfig() };
       case 'endpoints_check':
-        if (!this.localNode) throw new Error('Start a Lab node first.');
+        if (!this.localNode) throw new Error('Start a Challenge node first.');
         return checkEndpoints(this.localNode, this.rpc, { ...this.missions.artifacts, address: this.address });
       case 'validator_status': return this.#validator();
       case 'check_whitelist': return this.#validator();
@@ -192,7 +192,7 @@ export class Lab {
         return this.#mutate(() => this.missions.start(this.#private(false), { ...args, id: undefined, focus: 'performance' }));
       case 'mission_run':
         return this.#exclusive(() => {
-          if (this.#closing) throw new Error('The Lab is stopping.');
+          if (this.#closing) throw new Error('The Challenge is stopping.');
           if (typeof args.id !== 'string') throw new Error('Choose a listed mission.');
           const network = this.#private(false);
           return this.missions.active ? this.missions.queuePlugin(args) : this.missions.start(network, args);
@@ -214,7 +214,7 @@ export class Lab {
           const finding = await this.findings.show(args.fingerprint);
           return this.missions.start(network, { id: finding.repro.mission });
         });
-      default: throw new Error('Unknown Lab tool.');
+      default: throw new Error('Unknown Challenge tool.');
     }
   }
 

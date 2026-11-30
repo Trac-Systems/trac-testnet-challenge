@@ -15,7 +15,7 @@ test('wallet creation is exclusive, encrypted, and returns only the address', as
   assert.deepEqual(Object.keys(created), ['address']);
   assert.match(created.address, /^testtrac1/);
   assert.equal([one, two].find(item => item.status === 'rejected').reason.message,
-    'A Lab wallet already exists in this data folder.');
+    'A Challenge wallet already exists in this data folder.');
   assert.equal((await stat(store.path)).mode & 0o777, 0o600);
   const stored = await readFile(store.path, 'utf8');
   assert.deepEqual(Object.keys(JSON.parse(stored)).sort(), ['ciphertext', 'nonce', 'salt']);

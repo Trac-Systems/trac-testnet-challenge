@@ -40,7 +40,7 @@ function timeBudget(seconds, minutes, max, fallback) {
   return time;
 }
 
-const explorationSteps = 'Review lab_findings, write a functional check for a suggested area with lab_mission_write, then run it with lab_mission_run and check lab_status.';
+const explorationSteps = 'Review challenge_findings, write a functional check for a suggested area with challenge_mission_write, then run it with challenge_mission_run and check challenge_status.';
 
 export class Missions {
   constructor(data, findings, log = () => {}) {

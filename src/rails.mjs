@@ -47,7 +47,7 @@ export function privateConfig(storesDirectory, { bootstrap, channel, dhtBootstra
     ...options, storesDirectory, bootstrap, channel, dhtBootstrap: Object.freeze([...dhtBootstrap]),
     validatorHealthCheckInterval: 60_000, enableWallet,
   });
-  // Upstream development defaults share the mainnet signing ID. Give Lab networks their own.
+  // Upstream development defaults share the mainnet signing ID. Give Challenge networks their own.
   const beta = createConfig(ENV.TESTNET1);
   const values = { networkId: PRIVATE_NETWORK_ID, epochInterval, epochBackoffDelay: 500,
     epochRemoteProposalTimeout: 2_000, epochSignatureTimeout: 4_000, indexerPendingRequestTimeout: 3_000 };
@@ -65,7 +65,7 @@ export function assertPrivate(node) {
   if (!proof || config.networkId !== PRIVATE_NETWORK_ID ||
       config.bootstrap.toString('hex') !== proof.anchor || config.channel.toString() !== proof.channel ||
       config.host !== HOST || config.enableRoleRequester) {
-    throw new Error('This operation is available only on a running private Lab network.');
+    throw new Error('This operation is available only on a running private Challenge network.');
   }
 }
 

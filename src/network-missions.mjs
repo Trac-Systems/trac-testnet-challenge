@@ -117,7 +117,7 @@ async function publication(ctx) {
 }
 
 export const publicationRepro = [
-  'Start the Lab with a fresh private data directory and run network up 3.',
+  'Start the Challenge with a fresh private data directory and run network up 3.',
   'Run mission run validator-publication and wait for the result in mission list.',
   'The mission signs a deployment through a registered ordinary validator while the requester has its signed role but no local copy of its writer manifest.',
   'Beta.4 refuses the valid V1 publication proof. The deployment itself becomes signed once the requester reconnects.',

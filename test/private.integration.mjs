@@ -43,14 +43,14 @@ test('private feature tests check transfers, HTLCs, epochs, RPC, subnets and rep
     assert.equal(deniedWrite.status, 403);
     await deniedWrite.body.cancel();
 
-    const client = new Client({ name: 'lab-integration', version: '1.0.0' });
+    const client = new Client({ name: 'challenge-integration', version: '1.0.0' });
     await call('mission_settings', { explore: false });
     await client.connect(new StdioClientTransport({
       command: process.execPath, args: [cliPath, 'mcp', '--data', data],
     }));
     let job;
     try {
-      const result = await client.callTool({ name: 'lab_autopilot', arguments: { minutes: 5, focus: 'All' } });
+      const result = await client.callTool({ name: 'challenge_autopilot', arguments: { minutes: 5, focus: 'All' } });
       assert.equal(Boolean(result.isError), false, result.content[0].text);
       job = JSON.parse(result.content[0].text);
     } finally {

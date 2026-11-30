@@ -11,13 +11,13 @@ function validatorPanel(validator, wallet, network) {
     validator: 'Validator', indexer: 'Indexer',
   };
   const actions = {
-    none: { label: 'Request whitelisting', tool: 'lab_request_whitelist',
-      ...(!wallet.address && { disabled: 'Create or import a Lab wallet first.' }) },
-    requested: { label: 'Check again', tool: 'lab_check_whitelist' },
-    whitelisted: { label: 'Become a validator', tool: 'lab_become_validator',
+    none: { label: 'Request whitelisting', tool: 'challenge_request_whitelist',
+      ...(!wallet.address && { disabled: 'Create or import a Challenge wallet first.' }) },
+    requested: { label: 'Check again', tool: 'challenge_check_whitelist' },
+    whitelisted: { label: 'Become a validator', tool: 'challenge_become_validator',
       money: { value: '0.33', unit: 'TNK', text: 'Stake 0.30 TNK and pay a 0.03 TNK network fee.' },
       ...(amountInUnits(wallet.balance ?? '0', { allowZero: true }) < validatorCost && { disabled: 'You need at least 0.33 TNK.' }) },
-    validator: { label: 'Stop validating', tool: 'lab_unstake',
+    validator: { label: 'Stop validating', tool: 'challenge_unstake',
       money: { value: '0.03', unit: 'TNK', text: 'Release your stake and pay a 0.03 TNK network fee.' } },
   };
   const action = actions[validator.state];
@@ -53,7 +53,7 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
       ...(last && { lastRun: last.at }), ...(text && { text }), ...(capacity && { capacity }),
     };
   });
-  // A private Lab has no node until its network starts; that is not an outage.
+  // A private Challenge has no node until its network starts; that is not an outage.
   const notStarted = !online && node.network === 'private' && !privateNetwork.running;
   const nodeLead = {
     value: node.synced ? 'Synced' : online ? 'Syncing' : notStarted ? 'Not started' : 'Offline', dot: true,
@@ -97,9 +97,9 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
         { name: 'minutes', label: 'Time budget (minutes)', type: 'number', value: maxMissionSeconds / 60 },
         { name: 'tnk', label: 'TNK budget', type: 'text', value: autopilotBudget },
       ],
-      submit: active ? { label: 'Stop autopilot', to: 'tool', tool: 'lab_mission_stop' }
-        : { label: 'Run autopilot', to: 'tool', tool: 'lab_autopilot',
-          money: { field: 'tnk', unit: 'TNK', text: 'Autopilot spends up to {tnk} TNK of private Lab coins and starts the private network if needed.' } },
+      submit: active ? { label: 'Stop autopilot', to: 'tool', tool: 'challenge_mission_stop' }
+        : { label: 'Run autopilot', to: 'tool', tool: 'challenge_autopilot',
+          money: { field: 'tnk', unit: 'TNK', text: 'Autopilot spends up to {tnk} TNK of private Challenge coins and starts the private network if needed.' } },
       ...(active && { meter: {
         label: active.mission ? 'Running: ' + active.mission : 'Explore · waiting for a custom mission',
         value: Math.max(0, Math.min(active.seconds, Math.floor((Date.now() - Date.parse(active.startedAt)) / 1000))) + ' s',

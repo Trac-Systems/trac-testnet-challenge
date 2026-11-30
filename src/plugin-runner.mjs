@@ -15,7 +15,7 @@ const request = (action, ...args) => {
     reply.once('line', line => {
       try {
         const response = JSON.parse(line);
-        if (response.id !== id) throw new Error('Invalid Lab reply.');
+        if (response.id !== id) throw new Error('Invalid Challenge reply.');
         if (response.error) {
           const error = new Error(response.error);
           if (response.resultCode !== undefined) error.resultCode = response.resultCode;
@@ -45,7 +45,7 @@ try {
       rpc: Object.freeze({ get: path => request('rpcGet', path) }),
       resultCodes: await request('resultCodes'),
     });
-    // stdout carries the Lab protocol, so console output goes to the mission log instead.
+    // stdout carries the Challenge protocol, so console output goes to the mission log instead.
     for (const level of ['log', 'info', 'debug', 'warn', 'error']) {
       console[level] = (...args) => { kit.log(args.map(value => typeof value === 'string' ? value : stringify(value)).join(' ')).catch(() => {}); };
     }

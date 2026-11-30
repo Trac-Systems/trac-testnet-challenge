@@ -1,6 +1,6 @@
-# MSB Beta Lab — architecture (draft 2026-11-28)
+# Trac Testnet Challenge — architecture (draft 2026-11-28)
 
-The Lab runs standalone or in AgentHub. It reads public beta state with a walletless MSB node and runs functional
+The Challenge runs standalone or in AgentHub. It reads public beta state with a walletless MSB node and runs functional
 missions on private loopback networks. Public findings can go to Trac-Systems/main_settlement_bus issues.
 Security findings use the private GitHub reporting workflow.
 
@@ -10,34 +10,34 @@ same network are compatible: same channel, bootstrap and wire format).
 ## Processes
 
 ```
-lab daemon (Node >= 22.13, one per data folder)
+challenge daemon (Node >= 22.13, one per data folder)
  ├─ node: MainSettlementBus (trac-msb at the beta tag, by full commit) embedded as a library, with the tester's wallet
- │        (trac-wallet keypair file in {data}/node/keypair.json, encrypted with LAB_WALLET_PASSWORD when set)
+ │        (trac-wallet keypair file in {data}/node/keypair.json, encrypted with CHALLENGE_WALLET_PASSWORD when set)
  │        + its RPC server on 127.0.0.1 (MSB's own rpc/, so every HTTP endpoint is tested against the tester's node)
  ├─ missions runner: built-in scenarios and custom functional checks with budgets and rate caps
- │   └─ child Node process per custom mission (agent-written code, not caged), with Lab actions over IPC
+ │   └─ child Node process per custom mission (agent-written code, not caged), with Challenge actions over IPC
  ├─ private network: on demand, N in-process/child MSB nodes on network `development` with overrides
  │        (own bootstrap = admin node's writer key, own channel, local hyperdht testnet as dhtBootstrap) —
  │        same approach as MSB's tests/helpers/StateNetworkFactory.js and integration tests
  ├─ findings store: {data}/findings/*.json (fingerprint, repro, evidence, status draft|filed|private)
  └─ control API (127.0.0.1, token file 0600) used by the CLI, the MCP server and the hub panels
-lab mcp  — stdio MCP server talking to the control API (tools below)
-lab CLI  — start | stop | status --json | logs | wallet | validator | mission | findings | network
+challenge mcp  — stdio MCP server talking to the control API (tools below)
+challenge CLI  — start | stop | status --json | logs | wallet | validator | mission | findings | network
 ```
 
 Driving the node: no console automation. The MSB class exposes what the interactive CLI calls:
 `requestWriterRole(true|false)` (become/stop validator), `prepareTransferOperation(to, amount)` +
 `submitPreparedTransferOperation(prepared)`, `deployBootstrap(bootstrap, channel)`, HTLC operations, state reads
 (`state.*`: balance, node entry, fee, signed/unsigned length, epochs) and the Handlers class (node status, tx details…).
-The interactive console stays available for humans (`lab console`).
+The interactive console stays available for humans (`challenge console`).
 
 ## Tester journey (one main action at each step)
 
 1. Install (through the hub or standalone) → wallet created or imported → address shown.
 2. Fund: faucet (https://faucet.trac.network, no wallet needed) → balance visible.
 3. Node syncs on the beta testnet → "Synced".
-4. Missions start through autopilot or individually. All mission writes use private Lab networks.
-5. Validating (optional, one part): whitelist request (OPEN OWNER QUESTION — default: the Lab files a request with the
+4. Missions start through autopilot or individually. All mission writes use private Challenge networks.
+5. Validating (optional, one part): whitelist request (OPEN OWNER QUESTION — default: the Challenge files a request with the
    node address to a queue the testnet admin approves in batches) → become validator (0.03 TNK fee + 0.3 TNK stake) →
    health (stake, fees earned, epochs signed; downgraded/banned with the plain reason).
 
@@ -57,21 +57,21 @@ Invariants are checked from the node's own state plus a second view (another tes
 trusting one source.
 
 The ordinary-validator publication mission uses a disposable private network and a requester that has not replicated
-the validator’s writer manifest. On a reproduced rejection, the Lab saves a draft with the mission command and evidence.
+the validator’s writer manifest. On a reproduced rejection, the Challenge saves a draft with the mission command and evidence.
 MSB beta.5 (5e4539cb) includes that fix (PR #859), so the mission now passes and stays as a regression check.
 
-Performance uses a fresh four-node loopback network per check. Run it from a private Lab with
-`lab performance run` or `lab_performance_run`. The default profile fits within five minutes.
+Performance uses a fresh four-node loopback network per check. Run it from a private Challenge with
+`challenge performance run` or `challenge_performance_run`. The default profile fits within five minutes.
 `--long` or `{"long":true}` selects 30-second load steps, a 60-second isolation interval, and ten minutes of
 sustained transfers. Each node runs in its own process for the sustained check so RSS and heap refer to that node.
-`lab_performance_results` returns budgets, results and the first offered rate that crosses a limit.
+`challenge_performance_results` returns budgets, results and the first offered rate that crosses a limit.
 The Performance cell shows the latest result for each check and capacity points from the latest ramp.
 
 ### Custom missions and Explore
 
-Custom ES modules live in `{data}/missions/custom/<id>.mjs`. The Lab checks `meta` and `async run(kit)` in a
+Custom ES modules live in `{data}/missions/custom/<id>.mjs`. The Challenge checks `meta` and `async run(kit)` in a
 child process before saving. Mission code is the tester's agent's own code and is deliberately not caged: it runs as a
-normal Node process with the Lab's packages (`import 'trac-msb/...'` works), sockets and files, so it can find real
+normal Node process with the Challenge's packages (`import 'trac-msb/...'` works), sockets and files, so it can find real
 bugs. The limits sit outside the code: each run gets its own temporary working directory (removed afterwards), a 4 GiB
 V8 heap limit, a 6 GiB resident-memory monitor and a wall-clock limit, and every kit action passes the daemon's TNK,
 write, peer and private-network checks.
@@ -85,16 +85,16 @@ continues across rounds. Status and the Missions tab show completed rounds, cove
 Persistent mission settings control Explore, the maximum TNK per custom run, and the automatic issue limit.
 
 Public reports with reproduction steps from Explore automatically queue for filing through the tester's GitHub CLI
-login. The Lab searches open and closed issues for the fingerprint marker in the body. Existing matches are linked.
-By default a Lab data directory can create three new issues per UTC day. The Lab persists reservations before issue
+login. The Challenge searches open and closed issues for the fingerprint marker in the body. Existing matches are linked.
+By default a Challenge data directory can create three new issues per UTC day. The Challenge persists reservations before issue
 creation so an interrupted request still counts. Missing authentication, a reached limit, or a filing error leaves
 the finding as a draft with its status. Manual filings and private reports retain their confirmation flow.
 
 ### Public beta reader
 
 The current public beta mode uses a fresh store and MSB's beta discovery configuration. It opens the node without a
-signing wallet or validator role and serves read requests on loopback. The Lab records the first positive signed
-length during replication. `lab_node_status` and the Node tab show peers, current and first confirmed lengths, whether
+signing wallet or validator role and serves read requests on loopback. The Challenge records the first positive signed
+length during replication. `challenge_node_status` and the Node tab show peers, current and first confirmed lengths, whether
 the confirmed length advanced, the signed epoch and the confirmed balance of the admin address from the signed ledger.
 The pinned MSB OpenAPI lists a public mainnet RPC. The beta reader reports the external comparison as skipped.
 [MSB OpenAPI](https://github.com/Trac-Systems/main_settlement_bus/blob/5a0d2f08c8617b02a942d560e2f5c3fcfbb586f1/docs/trac_network_http_api.openapi.yaml)
@@ -103,13 +103,13 @@ The pinned MSB OpenAPI lists a public mainnet RPC. The beta reader reports the e
 
 - Network allow-list: beta testnet and the private network only. Mainnet and the Trac mainnet indexers are refused in the
   tools (network id + bootstrap check before any write).
-- Public beta sessions serve reads. Private Lab sessions enforce mission submission rates.
+- Public beta sessions serve reads. Private Challenge sessions enforce mission submission rates.
 - Budgets: time and TNK per autopilot run; money-moving tools (transfer, validator, HTLC lock) declared as moneyTools.
 - Findings require reproduction steps. Explore files eligible public findings automatically. Security-class findings
   use the private reporting workflow.
 - Filing uses the tester's own `gh` login (no shared token).
 
-## MCP tools (lab_*)
+## MCP tools (challenge_*)
 
 status, wallet (address/balance, never secrets), faucet_link, node_status, validator_status, validator_request_whitelist,
 validator_join, validator_leave, transfer, htlc_lock, htlc_claim, htlc_refund, epochs, endpoints_check, mission_list,
@@ -124,6 +124,6 @@ Overview: kv Node, kv Wallet, status Validator, checks Test areas, form Autopilo
 
 ## Open owner questions
 
-- Who whitelists lab validators and how testers ask (default: request queue, batch approval).
+- Who whitelists challenge validators and how testers ask (default: request queue, batch approval).
 - Testnet indexers still run beta.3; moving them to beta.4 was offered, not done.
 - Tester TNK allowance beyond the faucet: not built.

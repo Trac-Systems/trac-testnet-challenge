@@ -13,7 +13,7 @@ const { api, location, ok, post } = await importHub('test/helpers/page-fixture.m
 const { bin, eventually, temporary } = await importHub('test/support.mjs');
 const { call, checkedRun, directClient, hubCall, toolDefinitions } = await importHub('test/real/support.mjs');
 
-const id = 'msb-beta-lab';
+const id = 'trac-testnet-challenge';
 const appApiPath = '/api/app/' + id;
 const missionIds = ['endpoints', 'epochs', 'htlc-claim', 'htlc-refund', 'transfers'];
 const excluded = new Set(['.git', '.ref', '.tmp', 'hub', 'node_modules', join('test', 'hub')]);
@@ -71,32 +71,32 @@ function shape(value, key = '') {
 }
 
 // Every private check runs. On MSB beta.5 one result is expected and must match on both sides: subnets wait for
-// the trac-peer beta, which the Lab only loads from LAB_TRAC_PEER_DIR.
+// the trac-peer beta, which the Challenge only loads from CHALLENGE_TRAC_PEER_DIR.
 const expectedNonPass = [['subnet-deploy', 'blocked']];
 
-async function runMissions(client, labCall) {
+async function runMissions(client, challengeCall) {
   const options = { seconds: 300, tnk: '5' };
-  const job = await labCall(client, 'lab_autopilot', options);
+  const job = await challengeCall(client, 'challenge_autopilot', options);
   assert.equal(Number(job.cap), Number(options.tnk));
   assert.equal(job.seconds, options.seconds);
-  await eventually(async () => !(await labCall(client, 'lab_status')).active, 'Autopilot did not finish.', 330_000);
-  const { results } = await labCall(client, 'lab_missions_list');
+  await eventually(async () => !(await challengeCall(client, 'challenge_status')).active, 'Autopilot did not finish.', 330_000);
+  const { results } = await challengeCall(client, 'challenge_missions_list');
   const ordered = results.filter(row => row.run === job.id).sort((a, b) => a.mission.localeCompare(b.mission));
   for (const id of missionIds) assert.ok(ordered.some(row => row.mission === id), 'Missing mission ' + id);
   assert.deepEqual(ordered.filter(row => row.state !== 'pass').map(row => [row.mission, row.state]), expectedNonPass);
   return ordered.map(normalizedMission);
 }
 
-test('Lab installs through review, starts through the page and matches standalone MCP', {
-  skip: process.env.AGENT_HUB_LAB_E2E !== '1' && 'Set AGENT_HUB_LAB_E2E=1 to test the local Lab release.',
+test('Challenge installs through review, starts through the page and matches standalone MCP', {
+  skip: process.env.AGENT_HUB_CHALLENGE_E2E !== '1' && 'Set AGENT_HUB_CHALLENGE_E2E=1 to test the local Challenge release.',
   timeout: 900_000,
 }, async t => {
   const { home, cleanup } = await temporary(t);
   const paths = hubPaths(join(home, 'hub'));
   const userHome = join(home, 'isolated-user');
-  const data = join(userHome, '.msb-beta-lab');
-  const standaloneData = join(userHome, 'standalone-lab');
-  const repo = resolve(process.env.AGENT_HUB_LAB_REPO ?? fileURLToPath(new URL('../../', import.meta.url)));
+  const data = join(userHome, '.trac-testnet-challenge');
+  const standaloneData = join(userHome, 'standalone-challenge');
+  const repo = resolve(process.env.AGENT_HUB_CHALLENGE_REPO ?? fileURLToPath(new URL('../../', import.meta.url)));
   const source = join(home, 'release');
   await mkdir(userHome, { mode: 0o700 });
   await cp(repo, source, { recursive: true, filter: file => !excluded.has(relative(repo, file)) });
@@ -106,7 +106,7 @@ test('Lab installs through review, starts through the page and matches standalon
   cleanup.push(() => cli('stop'));
   await cli('start');
   const page = await location(paths);
-  const hub = new Client({ name: 'Lab parity', version: '1.0.0' });
+  const hub = new Client({ name: 'Challenge parity', version: '1.0.0' });
   cleanup.push(() => hub.close());
   await hub.connect(new StdioClientTransport({ command: process.execPath, args: [bin, 'mcp'], env, stderr: 'ignore' }),
     { timeout: 15_000 });
@@ -147,8 +147,8 @@ test('Lab installs through review, starts through the page and matches standalon
   const byRule = new Map(reviewFindings.map(item => [item.rule, item]));
   await hubCall(hub, 'hub_submit_review', { stagingId, review: {
     verdict: scan.status,
-    summary: 'Reviewed Lab runtime entry points, the private network and reader restrictions, dependency hooks and scan warnings.',
-    checked: ['Lab manifest and runtime entry points', ...byRule.keys()],
+    summary: 'Reviewed Challenge runtime entry points, the private network and reader restrictions, dependency hooks and scan warnings.',
+    checked: ['Challenge manifest and runtime entry points', ...byRule.keys()],
     findings: [...byRule.values()].map(({ severity, file, line, rule, evidence }) => ({ severity, file, line, rule, evidence })),
   } });
   assert.equal((await ok(page, scanPath)).ready, true);
@@ -158,24 +158,24 @@ test('Lab installs through review, starts through the page and matches standalon
     const stage = await ok(page, scanPath);
     if (stage.step === 'failed') throw new Error(stage.message);
     return stage.step === 'done';
-  }, 'The page did not finish installing the Lab.', 120_000);
+  }, 'The page did not finish installing the Challenge.', 120_000);
   assert.equal((await ok(page, appApiPath)).dataDir, data);
   assert.equal((await hubCall(hub, 'hub_stop', { id }, 60_000)).running, false);
   await post(page, appApiPath + '/start');
-  await eventually(async () => (await ok(page, appApiPath)).running, 'The Hub did not start the Lab.', 25_000);
+  await eventually(async () => (await ok(page, appApiPath)).running, 'The Hub did not start the Challenge.', 25_000);
   const installed = JSON.parse(await readFile(paths.state)).apps[id];
 
-  const labCli = (directory, ...args) => checkedRun([process.execPath, join(installed.app, 'bin/lab.mjs'), ...args, '--data', directory],
-    { env, cwd: installed.app, timeoutMs: 45_000 }, 'Lab ' + args.join(' ')).then(JSON.parse);
-  cleanup.push(() => labCli(standaloneData, 'stop'));
-  await Promise.all([labCli(data, 'wallet', 'create'), labCli(standaloneData, 'wallet', 'create')]);
-  assert.equal((await labCli(standaloneData, 'start')).running, true);
+  const challengeCli = (directory, ...args) => checkedRun([process.execPath, join(installed.app, 'bin/challenge.mjs'), ...args, '--data', directory],
+    { env, cwd: installed.app, timeoutMs: 45_000 }, 'Challenge ' + args.join(' ')).then(JSON.parse);
+  cleanup.push(() => challengeCli(standaloneData, 'stop'));
+  await Promise.all([challengeCli(data, 'wallet', 'create'), challengeCli(standaloneData, 'wallet', 'create')]);
+  assert.equal((await challengeCli(standaloneData, 'start')).running, true);
   const direct = await directClient({ ...installed, data: standaloneData });
   cleanup.push(() => direct.close());
   const inventory = JSON.parse(await readFile(new URL('../../hub/parity.json', import.meta.url)));
   await toolDefinitions(t, direct, hub, installed.manifest, inventory);
   const invoked = new Set();
-  const labCall = async (client, name, args, timeout) => {
+  const challengeCall = async (client, name, args, timeout) => {
     const result = await call(client, name, args, timeout);
     assert.ok(!result.isError, name + ' failed: ' + result.content[0].text);
     invoked.add(name);
@@ -183,14 +183,14 @@ test('Lab installs through review, starts through the page and matches standalon
   };
   const clients = [hub, direct];
   await Promise.all(clients.map(async client => {
-    const network = await labCall(client, 'lab_network_up', { peers: 4 }, 150_000);
+    const network = await challengeCall(client, 'challenge_network_up', { peers: 4 }, 150_000);
     assert.equal(network.nodes, 5);
-    assert.deepEqual(await labCall(client, 'lab_network_status'), network);
-    assert.equal((await labCall(client, 'lab_wallet')).balance, '20');
-    const node = await labCall(client, 'lab_node_status');
+    assert.deepEqual(await challengeCall(client, 'challenge_network_status'), network);
+    assert.equal((await challengeCall(client, 'challenge_wallet')).balance, '20');
+    const node = await challengeCall(client, 'challenge_node_status');
     assert.ok(node.signed > 0 && node.peers > 0);
   }));
-  const [viaHub, standalone] = await Promise.all(clients.map(client => runMissions(client, labCall)));
+  const [viaHub, standalone] = await Promise.all(clients.map(client => runMissions(client, challengeCall)));
   assert.deepEqual(viaHub, standalone);
   t.diagnostic('Five nodes per run. Both runs passed ' + viaHub.map(row => row.mission + ' (' + row.cost + ' TNK)').join(', ') + '.');
 
@@ -210,9 +210,9 @@ test('Lab installs through review, starts through the page and matches standalon
   assert.equal(detail.panels.find(panel => panel.title === 'Wallet').data.items[0].value, detail.status.wallet.address);
   assert.equal(detail.panels.find(panel => panel.title === 'Your node').data.items.find(item => item.label === 'Peers').value,
     detail.status.peers);
-  if (process.env.AGENT_HUB_LAB_SCREENSHOT === '1') await captureOverview(page);
-  for (const client of clients) assert.deepEqual(await labCall(client, 'lab_network_down'), { running: false, nodes: 0 });
+  if (process.env.AGENT_HUB_CHALLENGE_SCREENSHOT === '1') await captureOverview(page);
+  for (const client of clients) assert.deepEqual(await challengeCall(client, 'challenge_network_down'), { running: false, nodes: 0 });
   assert.deepEqual([...invoked].sort(), Object.keys(inventory.tools).filter(name => inventory.tools[name].invoked).sort());
   assert.equal((await hubCall(hub, 'hub_stop', { id }, 60_000)).running, false);
-  assert.equal((await labCli(standaloneData, 'stop')).running, false);
+  assert.equal((await challengeCli(standaloneData, 'stop')).running, false);
 });

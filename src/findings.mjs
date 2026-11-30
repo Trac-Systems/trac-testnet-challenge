@@ -12,7 +12,7 @@ const fingerprintPattern = /^[a-f0-9]{64}$/;
 export function runGh(args, input, { timeout = 25_000 } = {}) {
   const env = { ...process.env, GH_PROMPT_DISABLED: '1' };
   for (const key of Object.keys(env)) {
-    if (/^(LAB_|GH_TOKEN$|GITHUB_TOKEN$|GH_ENTERPRISE_TOKEN$|GITHUB_ENTERPRISE_TOKEN$|GH_HOST$)/.test(key)) delete env[key];
+    if (/^(CHALLENGE_|LAB_|GH_TOKEN$|GITHUB_TOKEN$|GH_ENTERPRISE_TOKEN$|GITHUB_ENTERPRISE_TOKEN$|GH_HOST$)/.test(key)) delete env[key];
   }
   return new Promise((resolve, reject) => {
     const child = execFile('gh', args, { env, timeout, maxBuffer: 1024 * 1024 }, (error, stdout) => {
@@ -33,7 +33,7 @@ function requiredText(value, max, name) {
 
 function description(finding) {
   return [
-    'MSB 0.3.0-beta.5, private Lab network',
+    'MSB 0.3.0-beta.5, private Challenge network',
     '## Reproduction', 'Mission: ' + finding.repro.mission, finding.repro.steps,
     '## Evidence', finding.evidence, '<!-- msb-lab:' + finding.fingerprint + ' -->',
   ].join('\n\n');
@@ -118,7 +118,7 @@ export class Findings {
     const mission = repro?.mission;
     if (!(mission === customMission || scenarios.some(item => item.id === mission)) || typeof mission !== 'string' ||
         typeof security !== 'boolean') {
-      throw new Error('Choose a private Lab mission as the reproduction and classify the finding.');
+      throw new Error('Choose a private Challenge mission as the reproduction and classify the finding.');
     }
     const fingerprint = createHash('sha256')
       .update(JSON.stringify([title.toLowerCase().replace(/\s+/g, ' '), mission, security])).digest('hex');

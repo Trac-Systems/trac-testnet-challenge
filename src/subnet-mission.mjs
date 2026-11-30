@@ -7,10 +7,10 @@ import { OperationType } from 'trac-msb/src/utils/constants.js';
 import { balance, checkBurn, fee, snapshot } from './mission-checks.mjs';
 import { assertPrivate, waitFor } from './rails.mjs';
 
-// The trac-peer beta is not published yet, so a release ships without it. Developers point LAB_TRAC_PEER_DIR at a
+// The trac-peer beta is not published yet, so a release ships without it. Developers point CHALLENGE_TRAC_PEER_DIR at a
 // checkout of the beta branch; once the branch is published it becomes a dependency pinned by commit.
 async function loadTracPeer() {
-  const dir = process.env.LAB_TRAC_PEER_DIR;
+  const dir = process.env.CHALLENGE_TRAC_PEER_DIR || process.env.LAB_TRAC_PEER_DIR;
   const base = dir ? pathToFileURL(resolve(dir) + '/') : null;
   try {
     return base

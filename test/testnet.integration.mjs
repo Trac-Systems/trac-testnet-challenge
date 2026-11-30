@@ -14,7 +14,7 @@ async function get(rpc, path) {
 }
 
 test('opt-in public beta reader confirms growing signed state and serves loopback reads', {
-  skip: process.env.LAB_TESTNET !== '1',
+  skip: process.env.CHALLENGE_TESTNET !== '1',
   timeout: 570_000,
 }, async t => {
   const data = await scratchDirectory(t);
@@ -30,7 +30,7 @@ test('opt-in public beta reader confirms growing signed state and serves loopbac
     let first;
     let maxPeers = 0;
     while (performance.now() < deadline) {
-      const result = await client.callTool({ name: 'lab_node_status', arguments: {} }, undefined, { timeout: 5_000 });
+      const result = await client.callTool({ name: 'challenge_node_status', arguments: {} }, undefined, { timeout: 5_000 });
       assert.equal(Boolean(result.isError), false, result.content[0].text);
       node = JSON.parse(result.content[0].text);
       maxPeers = Math.max(maxPeers, node.peers);

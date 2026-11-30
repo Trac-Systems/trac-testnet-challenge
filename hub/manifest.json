@@ -1,14 +1,14 @@
 {
   "spec": 1,
-  "id": "msb-beta-lab",
-  "name": "MSB Beta Lab",
-  "version": "0.1.0",
+  "id": "trac-testnet-challenge",
+  "name": "Trac Testnet Challenge",
+  "version": "0.2.0",
   "description": "Run MSB beta checks on a private network and inspect public beta state with a reader.",
-  "toolPrefix": "lab",
+  "toolPrefix": "challenge",
   "source": {
     "type": "github",
-    "repo": "Trac-Systems/msb-beta-lab",
-    "tag": "v0.1.0-placeholder",
+    "repo": "Trac-Systems/trac-testnet-challenge",
+    "tag": "v0.2.0-placeholder",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {
@@ -16,13 +16,13 @@
     "install": "npm-ci"
   },
   "paths": {
-    "data": "{home}/.msb-beta-lab"
+    "data": "{home}/.trac-testnet-challenge"
   },
   "run": {
     "start": {
       "argv": [
         "{node}",
-        "{app}/bin/lab.mjs",
+        "{app}/bin/challenge.mjs",
         "start",
         "--foreground",
         "--data",
@@ -33,7 +33,7 @@
     "stop": {
       "argv": [
         "{node}",
-        "{app}/bin/lab.mjs",
+        "{app}/bin/challenge.mjs",
         "stop",
         "--data",
         "{data}"
@@ -42,7 +42,7 @@
     "status": {
       "argv": [
         "{node}",
-        "{app}/bin/lab.mjs",
+        "{app}/bin/challenge.mjs",
         "status",
         "--json",
         "--data",
@@ -54,7 +54,7 @@
     "logs": {
       "argv": [
         "{node}",
-        "{app}/bin/lab.mjs",
+        "{app}/bin/challenge.mjs",
         "logs",
         "--data",
         "{data}"
@@ -65,7 +65,7 @@
     "transport": "stdio",
     "argv": [
       "{node}",
-      "{app}/bin/lab.mjs",
+      "{app}/bin/challenge.mjs",
       "mcp",
       "--data",
       "{data}"
@@ -75,7 +75,7 @@
   "skill": "SKILL.md",
   "secrets": [
     {
-      "env": "LAB_WALLET_PASSWORD",
+      "env": "CHALLENGE_WALLET_PASSWORD",
       "label": "Wallet password",
       "required": false
     }
@@ -212,5 +212,5 @@
   "publisher": {
     "name": "Trac Systems"
   },
-  "homepage": "https://github.com/Trac-Systems/msb-beta-lab"
+  "homepage": "https://github.com/Trac-Systems/trac-testnet-challenge"
 }

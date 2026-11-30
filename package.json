@@ -1,17 +1,18 @@
 {
-  "name": "msb-beta-lab",
-  "version": "0.1.0",
+  "name": "trac-testnet-challenge",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
   },
   "bin": {
+    "challenge": "./bin/challenge.mjs",
     "lab": "./bin/lab.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "test:integration": "LAB_TRAC_PEER_DIR=${LAB_TRAC_PEER_DIR:-../trac-peer-wt-beta} node --test test/private.integration.mjs",
+    "test:integration": "CHALLENGE_TRAC_PEER_DIR=${CHALLENGE_TRAC_PEER_DIR:-${LAB_TRAC_PEER_DIR:-../trac-peer-wt-beta}} node --test test/private.integration.mjs",
     "test:performance": "node test/performance.integration.mjs",
     "test:testnet": "node --test test/testnet.integration.mjs"
   },

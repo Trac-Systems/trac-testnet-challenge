@@ -16,7 +16,7 @@ export async function checkEndpoints(node, rpc, {
   const state = node.state;
   const rows = [];
   const origin = new URL(rpc.url);
-  if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1') throw new Error('Endpoint checks require the Lab loopback RPC.');
+  if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1') throw new Error('Endpoint checks require the Challenge loopback RPC.');
 
   async function check(path, validate, { payload, status = 200, retry = false } = {}) {
     const method = payload === undefined ? 'GET' : 'POST';

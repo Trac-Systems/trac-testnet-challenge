@@ -7,11 +7,11 @@ const maxMessage = 1024 * 1024;
 const maxActions = 100_000;
 const heapMiB = 4096;
 const rssKiB = 6 * 1024 * 1024;
-const labModules = new URL('../node_modules', import.meta.url);
+const challengeModules = new URL('../node_modules', import.meta.url);
 const runner = new URL('./plugin-runner.mjs', import.meta.url);
 
-// Owner rule: mission code is the agent's own code and is not caged. It runs as a normal Node process with the Lab's
-// packages (trac-msb, trac-wallet, ...) and the network. The Lab enforces only outside limits: wall-clock time, memory,
+// Owner rule: mission code is the agent's own code and is not caged. It runs as a normal Node process with the Challenge's
+// packages (trac-msb, trac-wallet, ...) and the network. The Challenge enforces only outside limits: wall-clock time, memory,
 // its own temp folder, and the TNK / write / peer budgets on every kit action (private network only).
 function command(directory, node, mode) {
   return [node, ['--max-old-space-size=' + heapMiB, join(directory, 'runner.mjs'), mode]];
@@ -30,7 +30,7 @@ export async function runPlugin(data, source, { signal, dispatch } = {}) {
   try {
     await Promise.all([copyFile(runner, join(directory, 'runner.mjs')),
       writeFile(join(directory, 'mission.mjs'), source, { mode: 0o600 }),
-      symlink(await realpath(labModules), join(directory, 'node_modules'), 'dir')]);
+      symlink(await realpath(challengeModules), join(directory, 'node_modules'), 'dir')]);
     signal.throwIfAborted();
     const [file, args] = command(directory, await realpath(process.execPath), mode);
     return await runChild(file, args, directory, signal, dispatch);

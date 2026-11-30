@@ -11,7 +11,7 @@ export async function generateWallet() {
 }
 
 export class WalletStore {
-  constructor(data, password = process.env.LAB_WALLET_PASSWORD ?? '') {
+  constructor(data, password = process.env.CHALLENGE_WALLET_PASSWORD ?? process.env.LAB_WALLET_PASSWORD ?? '') {
     this.directory = join(data, 'node');
     this.path = join(this.directory, 'keypair.json');
     this.password = Buffer.from(password);
@@ -25,7 +25,7 @@ export class WalletStore {
     return this.#save(await generateWallet());
   }
 
-  async import(file, password = process.env.LAB_WALLET_IMPORT_PASSWORD) {
+  async import(file, password = process.env.CHALLENGE_WALLET_IMPORT_PASSWORD ?? process.env.LAB_WALLET_IMPORT_PASSWORD) {
     if (typeof file !== 'string' || !file) throw new Error('Choose a Trac wallet keypair file to import.');
     const inputPassword = password === undefined ? this.password : Buffer.from(password);
     try {
@@ -40,7 +40,7 @@ export class WalletStore {
     try {
       wallet = await importFromFile(path, password, walletConfig.addressPrefix);
     } catch {
-      throw new Error('Could not open the Lab wallet. Check the keypair file and password.');
+      throw new Error('Could not open the Challenge wallet. Check the keypair file and password.');
     }
     if (!wallet.address.startsWith(walletConfig.addressPrefix + '1')) {
       throw new Error('Choose a wallet with a beta testnet address.');
@@ -58,7 +58,7 @@ export class WalletStore {
       await link(file, this.path);
       return { address: wallet.address };
     } catch (error) {
-      if (error.code === 'EEXIST') throw new Error('A Lab wallet already exists in this data folder.');
+      if (error.code === 'EEXIST') throw new Error('A Challenge wallet already exists in this data folder.');
       throw error;
     } finally {
       await rm(tmp, { recursive: true, force: true });

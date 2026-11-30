@@ -27,10 +27,10 @@ test('private performance checks publish measured evidence and clean up their ne
     } while (performance.now() < deadline);
     assert.equal(report.active, null);
 
-    const client = new Client({ name: 'lab-performance-integration', version: '1.0.0' });
+    const client = new Client({ name: 'challenge-performance-integration', version: '1.0.0' });
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [cliPath, 'mcp', '--data', data] }));
     try {
-      const reply = await client.callTool({ name: 'lab_performance_results', arguments: { run: job.id } });
+      const reply = await client.callTool({ name: 'challenge_performance_results', arguments: { run: job.id } });
       assert.equal(Boolean(reply.isError), false, reply.content[0].text);
       assert.deepEqual(JSON.parse(reply.content[0].text), report);
     } finally {

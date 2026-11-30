@@ -1,135 +1,135 @@
 {
-  "id": "msb-beta-lab",
+  "id": "trac-testnet-challenge",
   "tools": {
-    "lab_autopilot": {
+    "challenge_autopilot": {
       "status": "proven",
       "invoked": true
     },
-    "lab_become_validator": {
+    "challenge_become_validator": {
       "status": "listed",
       "invoked": false
     },
-    "lab_check_whitelist": {
+    "challenge_check_whitelist": {
       "status": "listed",
       "invoked": false
     },
-    "lab_endpoints_check": {
+    "challenge_endpoints_check": {
       "status": "listed",
       "invoked": false
     },
-    "lab_epochs": {
+    "challenge_epochs": {
       "status": "listed",
       "invoked": false
     },
-    "lab_faucet_link": {
+    "challenge_faucet_link": {
       "status": "listed",
       "invoked": false
     },
-    "lab_finding_create": {
+    "challenge_finding_create": {
       "status": "listed",
       "invoked": false
     },
-    "lab_finding_file": {
+    "challenge_finding_file": {
       "status": "listed",
       "invoked": false
     },
-    "lab_finding_report_private": {
+    "challenge_finding_report_private": {
       "status": "listed",
       "invoked": false
     },
-    "lab_finding_show": {
+    "challenge_finding_show": {
       "status": "listed",
       "invoked": false
     },
-    "lab_findings": {
+    "challenge_findings": {
       "status": "listed",
       "invoked": false
     },
-    "lab_htlc_claim": {
+    "challenge_htlc_claim": {
       "status": "listed",
       "invoked": false
     },
-    "lab_htlc_lock": {
+    "challenge_htlc_lock": {
       "status": "listed",
       "invoked": false
     },
-    "lab_htlc_refund": {
+    "challenge_htlc_refund": {
       "status": "listed",
       "invoked": false
     },
-    "lab_mission_run": {
+    "challenge_mission_run": {
       "status": "listed",
       "invoked": false
     },
-    "lab_mission_stop": {
+    "challenge_mission_stop": {
       "status": "listed",
       "invoked": false
     },
-    "lab_missions_list": {
+    "challenge_missions_list": {
       "status": "proven",
       "invoked": true
     },
-    "lab_network_down": {
+    "challenge_network_down": {
       "status": "proven",
       "invoked": true
     },
-    "lab_network_status": {
+    "challenge_network_status": {
       "status": "proven",
       "invoked": true
     },
-    "lab_network_up": {
+    "challenge_network_up": {
       "status": "proven",
       "invoked": true
     },
-    "lab_node_status": {
+    "challenge_node_status": {
       "status": "proven",
       "invoked": true
     },
-    "lab_performance_results": {
+    "challenge_performance_results": {
       "status": "listed",
       "invoked": false
     },
-    "lab_performance_run": {
+    "challenge_performance_run": {
       "status": "listed",
       "invoked": false
     },
-    "lab_repro": {
+    "challenge_repro": {
       "status": "listed",
       "invoked": false
     },
-    "lab_request_whitelist": {
+    "challenge_request_whitelist": {
       "status": "listed",
       "invoked": false
     },
-    "lab_status": {
+    "challenge_status": {
       "status": "proven",
       "invoked": true
     },
-    "lab_transfer": {
+    "challenge_transfer": {
       "status": "listed",
       "invoked": false
     },
-    "lab_unstake": {
+    "challenge_unstake": {
       "status": "listed",
       "invoked": false
     },
-    "lab_validator_join": {
+    "challenge_validator_join": {
       "status": "listed",
       "invoked": false
     },
-    "lab_validator_leave": {
+    "challenge_validator_leave": {
       "status": "listed",
       "invoked": false
     },
-    "lab_validator_request_whitelist": {
+    "challenge_validator_request_whitelist": {
       "status": "listed",
       "invoked": false
     },
-    "lab_validator_status": {
+    "challenge_validator_status": {
       "status": "listed",
       "invoked": false
     },
-    "lab_wallet": {
+    "challenge_wallet": {
       "status": "proven",
       "invoked": true
     }
