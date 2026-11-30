@@ -52,7 +52,8 @@ export class Challenge {
     this.log = log;
     this.startedAt = new Date().toISOString();
     this.walletStore = new WalletStore(data);
-    this.relay = relay ?? createRelay({ loadWallet: () => this.walletStore.load() });
+    // Test runs (node --test sets NODE_TEST_CONTEXT) never reach the live filing service unless a test passes a relay.
+    this.relay = relay ?? (process.env.NODE_TEST_CONTEXT ? undefined : createRelay({ loadWallet: () => this.walletStore.load() }));
     this.findings = new Findings(data, gh, issueClient, () => ({
       relay: this.address ? this.relay : undefined, address: this.address, contact: this.missions.settings.contact,
     }));

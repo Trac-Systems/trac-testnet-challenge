@@ -147,10 +147,14 @@ test('AgentHub wallet setup, testnet spending and independent private missions s
   let node;
   let walletStarts = 0;
   const issues = [];
+  let relayAttempts = 0;
   const options = {
     installSignals: false,
     assertTestnetNetwork: assertPrivate,
     autoJoinMs: 250,
+    // The filing service is unavailable here, so whitelist requests fall back to the GitHub client recorded below.
+    relay: { async whitelist() { relayAttempts++; throw new Error('Filing service unavailable in this test.'); },
+      async finding() { throw new Error('Filing service unavailable in this test.'); } },
     // Whitelist requests become GitHub issues; this loopback run records them instead.
     whitelistClient: {
       available: async () => true,
@@ -235,6 +239,7 @@ test('AgentHub wallet setup, testnet spending and independent private missions s
     assert.equal(request.url, 'https://github.com/Trac-Systems/trac-testnet-challenge/issues/1');
     assert.equal(request.joinWhenWhitelisted, true);
     assert.equal(issues.length, 1);
+    assert.equal(relayAttempts, 1);
     assert.match(issues[0].title, new RegExp(address));
     assert.match(issues[0].body, /challenge-whitelist:/);
     assert.deepEqual(await tool('request_whitelist', { confirmTnk: '0.33' }), request);
