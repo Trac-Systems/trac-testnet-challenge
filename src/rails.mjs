@@ -18,6 +18,7 @@ const options = {
   enableTxApplyLogs: false, enableErrorApplyLogs: false, enableLogTimestamp: false,
 };
 const privateNetworks = new WeakMap();
+const testnetWriters = new WeakSet();
 
 export function networkMode(mode = 'private') {
   if (mode !== 'private' && mode !== 'testnet') throw new Error('Choose private or testnet. Mainnet is refused.');
@@ -25,15 +26,38 @@ export function networkMode(mode = 'private') {
 }
 
 export function readerConfig(storesDirectory) {
+  return betaConfig(storesDirectory, false);
+}
+
+export function testnetConfig(storesDirectory) {
+  const config = betaConfig(storesDirectory, true);
+  testnetWriters.add(config);
+  return config;
+}
+
+function betaConfig(storesDirectory, enableWallet) {
   const config = createConfig(ENV.TESTNET1, {
     ...options, storesDirectory, bootstrap: BETA_BOOTSTRAP, channel: BETA_CHANNEL,
-    dhtBootstrap: BETA_DHT, enableWallet: false,
+    dhtBootstrap: BETA_DHT, enableWallet,
+    ...(enableWallet && { maxPeers: 64, maxParallel: 16, maxServerConnections: 32, maxClientConnections: 32 }),
   });
-  if (config.networkId !== BETA_NETWORK_ID || config.enableWallet || config.enableRoleRequester ||
-      config.bootstrap.toString('hex') !== BETA_BOOTSTRAP || config.channel.toString() !== BETA_CHANNEL) {
-    throw new Error('Unexpected beta reader configuration.');
+  if (!isBetaConfig(config) || config.enableWallet !== enableWallet) {
+    throw new Error('Unexpected public testnet configuration.');
   }
   return config;
+}
+
+function isBetaConfig(config) {
+  return config.networkId === BETA_NETWORK_ID && config.bootstrap.toString('hex') === BETA_BOOTSTRAP &&
+    config.channel.toString() === BETA_CHANNEL && config.dhtBootstrap === BETA_DHT &&
+    config.host === HOST && !config.enableRoleRequester && !config.enableInteractiveMode;
+}
+
+export function assertTestnetWriter(node) {
+  const config = node?.config;
+  if (!testnetWriters.has(config) || !isBetaConfig(config) || !config.enableWallet || !node.wallet) {
+    throw new Error('This operation requires a wallet-backed public testnet session.');
+  }
 }
 
 export function privateConfig(storesDirectory, { bootstrap, channel, dhtBootstrap }, epochInterval, { enableWallet = true } = {}) {

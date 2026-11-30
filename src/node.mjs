@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import MainSettlementBus from 'trac-msb/src/index.js';
 import { createServer } from 'trac-msb/rpc/create_server.js';
 import { bufferToBigInt } from 'trac-msb/src/utils/amountSerialization.js';
-import { assertPrivate, HOST, readerConfig, tnk } from './rails.mjs';
+import { assertPrivate, HOST, readerConfig, testnetConfig, tnk } from './rails.mjs';
+import { privateDir } from './storage.mjs';
 
 const firstConfirmedLengths = new WeakMap();
 const publicEpoch = Object.freeze({ status: 'skipped', note: 'The MSB docs do not list a public beta RPC.' });
@@ -14,7 +15,7 @@ function rememberFirstConfirmedLength(node, length) {
   return firstConfirmedLengths.get(node) ?? null;
 }
 
-export async function startRpc(node, { allowWrite = () => false } = {}) {
+export async function startRpc(node, { allowWrite = () => false, maxConnections } = {}) {
   const server = createServer(node, node.config);
   const upstream = server.listeners('request')[0];
   server.removeListener('request', upstream);
@@ -28,6 +29,7 @@ export async function startRpc(node, { allowWrite = () => false } = {}) {
     res.end(JSON.stringify({ error: 'This RPC session allows reads only.' }));
   });
   server.requestTimeout = 15_000;
+  if (maxConnections) server.maxConnections = maxConnections;
   server.listen(0, HOST);
   await once(server, 'listening');
   return {
@@ -42,10 +44,21 @@ export async function startRpc(node, { allowWrite = () => false } = {}) {
 
 export async function startBetaReader(data) {
   const directory = await mkdtemp(join(data, 'beta-reader-'));
+  return openBetaSession(readerConfig(directory), undefined, () => rm(directory, { recursive: true, force: true }));
+}
+
+export async function startBetaWallet(data, wallet) {
+  // The store holds the Autobase writer key. It must survive a validator restart.
+  const directory = join(data, 'testnet-node', wallet.address);
+  await privateDir(directory);
+  return openBetaSession(testnetConfig(directory), wallet);
+}
+
+async function openBetaSession(config, wallet, removeStore) {
   let node;
   let rpc;
   try {
-    node = new MainSettlementBus(readerConfig(directory));
+    node = new MainSettlementBus(config, wallet);
     const ready = node.ready();
     const base = node.state.base;
     // The first signed update can arrive before the control server starts accepting status requests.
@@ -56,23 +69,23 @@ export async function startBetaReader(data) {
     node.once('close', () => base.off('update', observe));
     await ready;
     observe();
-    await node.network.validatorObserverService.stop();
-    rpc = await startRpc(node);
-    return { node, rpc, close: () => closeReader(node, rpc, directory) };
+    if (!wallet) await node.network.validatorObserverService.stop();
+    rpc = await startRpc(node, { maxConnections: 32 });
+    return { node, rpc, close: () => closeBetaSession(node, rpc, removeStore) };
   } catch (error) {
-    await closeReader(node, rpc, directory).catch(() => {});
+    await closeBetaSession(node, rpc, removeStore).catch(() => {});
     throw error;
   }
 }
 
-async function closeReader(node, rpc, directory) {
+async function closeBetaSession(node, rpc, removeStore) {
   try {
     await rpc?.close();
   } finally {
     try {
       await node?.close();
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      await removeStore?.();
     }
   }
 }
@@ -104,6 +117,15 @@ export async function nodeStatus(node, mode, rpc) {
 export async function walletStatus(node, address) {
   const entry = node && address ? await node.getBalance(address) : null;
   return { address, balance: node && address ? tnk(BigInt(entry?.balance ?? 0)) : null, unit: 'TNK' };
+}
+
+export async function readLocalSigned(node, key) {
+  try {
+    return await node.state.getSigned(key, { wait: false, update: false });
+  } catch (error) {
+    if (error.code !== 'BLOCK_NOT_AVAILABLE') throw error;
+    return null;
+  }
 }
 
 export async function validatorStatus(node, address) {

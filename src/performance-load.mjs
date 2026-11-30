@@ -4,7 +4,10 @@ import { networkMessageFactory } from 'trac-msb/src/messages/network/v1/networkM
 import { NETWORK_CAPABILITIES, NetworkResultCode } from 'trac-msb/src/utils/constants.js';
 import { generateUUID } from 'trac-msb/src/utils/helpers.js';
 import { normalizeMessageByOperationType } from 'trac-msb/src/utils/normalizers.js';
+import { readLocalSigned as readSigned } from './node.mjs';
 import { assertPrivate, waitFor } from './rails.mjs';
+
+export { readSigned };
 
 export const transferAmount = '0.001';
 export const confirmationTimeoutMs = 8_000;
@@ -96,15 +99,6 @@ export async function sendV1(node, validatorKey, payload, signal) {
 
 export function normalized(node, payload) {
   return normalizeMessageByOperationType(payload, node.config);
-}
-
-export async function readSigned(node, tx) {
-  try {
-    return await node.state.getSigned(tx, { wait: false, update: false });
-  } catch (error) {
-    if (error.code !== 'BLOCK_NOT_AVAILABLE') throw error;
-    return null;
-  }
 }
 
 export async function sendPayload(node, validatorKey, payload, nodes, signal, row) {
