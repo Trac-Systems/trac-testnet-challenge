@@ -28,6 +28,20 @@ function validatorPanel(validator, wallet, network) {
     ...(action && { action: { args: {}, primary: true, ...action } }) };
 }
 
+export const depositText = 'Send test TNK from your TAP Wallet to this address. It shows up here once confirmed.';
+
+function depositPanel(wallet) {
+  if (!wallet.address) {
+    return { lead: { value: '—', unit: 'TNK', caption: 'Confirmed balance' }, items: [],
+      text: 'The Lab has no wallet yet. Ask your agent to create or import one, then send test TNK to it.' };
+  }
+  return {
+    lead: { value: wallet.balance ?? '—', unit: 'TNK', caption: 'Confirmed balance' },
+    text: depositText,
+    items: [item('Lab deposit address', wallet.address, { mono: true, copy: true, wrap: true, qr: true })],
+  };
+}
+
 export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active, autopilot, automaticIssues, autopilotBudget }) {
   const online = Boolean(node.rpc);
   const checks = testAreas.map(([id, label]) => {
@@ -83,6 +97,9 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     node: { lead: nodeLead, items: nodeItems, more: { tab: 'node', label: 'Node details' } },
     nodeDetail: { lead: nodeLead, items: [...nodeItems, item('RPC', node.rpc, { mono: true }),
       item('Unconfirmed length', node.unsigned), ...readerItems] },
+    // Testers hold test TNK in their TAP Wallet (from the faucet); the public testnet Lab shows where to send it.
+    // Off the testnet (private networks use private Lab coins) there is nothing to deposit, so the box is absent.
+    ...(node.network === 'testnet' && { deposit: depositPanel(wallet) }),
     wallet: { lead: { value: wallet.balance ?? '—', unit: 'TNK' },
       items: [item('Address', wallet.address, { mono: true, copy: Boolean(wallet.address), short: true })],
       ...(node.network === 'testnet' && { link: { label: 'Get test TNK', href: testnetFaucet, primary: true } }) },

@@ -198,12 +198,17 @@ test('Lab installs through review, starts through the page and matches standalon
   const state = (await ok(page, '/api/state')).apps.find(app => app.id === id);
   assert.deepEqual(detail.tabs, registry.tabs);
   assert.deepEqual(state.tabs, detail.tabs);
-  assert.deepEqual(state.panels, detail.panels.map(({ data, ...layout }) => layout));
+  // The deposit box is for the public testnet only; this private Lab sends no data for it, so the Hub leaves it out.
+  const testnetOnly = new Set(['Deposit TNK']);
+  const layout = detail.panels.map(({ data, ...layout }) => layout);
+  assert.deepEqual(state.panels.filter(panel => !testnetOnly.has(panel.title)), layout);
+  assert.ok(!layout.some(panel => testnetOnly.has(panel.title)));
+  const expected = registry.panels.filter(panel => !testnetOnly.has(panel.title));
   assert.equal(detail.running, true);
   assert.equal(detail.status.privateNetwork.nodes, 5);
-  assert.equal(detail.panels.length, registry.panels.length);
+  assert.equal(detail.panels.length, expected.length);
   assert.deepEqual(detail.panels.map(({ title, tab, wide }) => ({ title, tab, wide })),
-    registry.panels.map(({ title, tab, wide }) => ({ title, tab, wide })));
+    expected.map(({ title, tab, wide }) => ({ title, tab, wide })));
   const checks = detail.panels.find(panel => panel.type === 'checks').data.items;
   // Transactions, HTLC, epochs, endpoints and network pass; subnets wait for the trac-peer beta.
   assert.deepEqual(checks.filter(item => item.state === 'pass').map(item => item.id ?? item.label).length, 5);
