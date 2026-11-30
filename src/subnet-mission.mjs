@@ -7,8 +7,8 @@ import { OperationType } from 'trac-msb/src/utils/constants.js';
 import { balance, checkBurn, fee, snapshot } from './mission-checks.mjs';
 import { assertPrivate, waitFor } from './rails.mjs';
 
-// The trac-peer beta is not published yet, so a release ships without it. Developers point CHALLENGE_TRAC_PEER_DIR at a
-// checkout of the beta branch; once the branch is published it becomes a dependency pinned by commit.
+// The trac-peer beta ships as a dependency pinned by commit. CHALLENGE_TRAC_PEER_DIR (or LAB_TRAC_PEER_DIR) can point at a
+// local checkout of the beta branch instead, for testing a newer peer.
 async function loadTracPeer() {
   const dir = process.env.CHALLENGE_TRAC_PEER_DIR || process.env.LAB_TRAC_PEER_DIR;
   const base = dir ? pathToFileURL(resolve(dir) + '/') : null;

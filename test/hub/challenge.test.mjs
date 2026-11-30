@@ -70,9 +70,8 @@ function shape(value, key = '') {
   return value;
 }
 
-// Every private check runs. On MSB beta.5 one result is expected and must match on both sides: subnets wait for
-// the trac-peer beta, which the Challenge only loads from CHALLENGE_TRAC_PEER_DIR.
-const expectedNonPass = [['subnet-deploy', 'blocked']];
+// Every private check runs and passes, subnets included (trac-peer beta is a pinned dependency).
+const expectedNonPass = [];
 
 async function runMissions(client, challengeCall) {
   const options = { seconds: 300, tnk: '5' };
@@ -215,8 +214,8 @@ test('Challenge installs through review, starts through the page and matches sta
   assert.deepEqual(detail.panels.map(({ title, tab, wide }) => ({ title, tab, wide })),
     expected.map(({ title, tab, wide }) => ({ title, tab, wide })));
   const checks = detail.panels.find(panel => panel.type === 'checks').data.items;
-  // Transactions, HTLC, epochs, endpoints and network pass; subnets wait for the trac-peer beta.
-  assert.deepEqual(checks.filter(item => item.state === 'pass').map(item => item.id ?? item.label).length, 5);
+  // Transactions, HTLC, epochs, endpoints, subnets and network pass.
+  assert.deepEqual(checks.filter(item => item.state === 'pass').map(item => item.id ?? item.label).length, 6);
   const deposit = detail.panels.find(panel => panel.title === 'Deposit TNK');
   assert.match(deposit.data.text, /no wallet yet/);
   assert.equal(deposit.data.action.tool, 'challenge_wallet_create');
