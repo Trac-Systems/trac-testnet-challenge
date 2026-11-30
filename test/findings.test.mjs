@@ -132,3 +132,31 @@ test('automatic issues reuse matches, persist the three-per-day cap, and leave p
   assert.equal(events.length, before);
   await findings.close();
 });
+
+test('an automatic relay filing that failed is retried through the relay instead of reading as unverified', async t => {
+  const data = await scratchDirectory(t);
+  const address = 'testtrac1example';
+  let relayUp = false;
+  const relay = { async finding(reporter, finding) {
+    if (!relayUp) throw new Error('Relay unavailable');
+    return { url: repoUrl + '/issues/31', first: true };
+  } };
+  const issueClient = { available: async () => false, find: async () => assert.fail('GitHub CLI is signed out.') };
+  const findings = new Findings(data, undefined, issueClient, () => ({ relay, address }));
+  const auto = async finding => {
+    await findings.enqueueAutomatic(finding, 3);
+    return waitFor('automatic issue status', async () => {
+      const saved = await findings.show(finding.fingerprint);
+      return saved.automatic?.state !== 'pending' && saved;
+    });
+  };
+  const finding = await findings.create(draft);
+  assert.equal((await auto(finding)).automatic.state, 'unavailable');
+  relayUp = true;
+  const filed = await auto(finding);
+  assert.equal(filed.automatic.state, 'filed');
+  assert.equal(filed.url, repoUrl + '/issues/31');
+  assert.equal(filed.address, address);
+  assert.deepEqual(await findings.autoStatus(3), { limit: 3, used: 1 });
+  await findings.close();
+});

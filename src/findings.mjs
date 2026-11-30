@@ -217,12 +217,14 @@ export class Findings {
       const draft = (state, message) => store({ automatic: { state, message } });
       if (this.#stopping) return draft('interrupted', 'Draft saved. Automatic filing was interrupted.');
       let releaseReservation;
-      const reserve = async () => {
+      // The relay answers a repeat from the same wallet with the recorded result, so a relay retry is safe and
+      // reuses today's reservation. A GitHub CLI retry is not, because an issue may exist that search cannot see yet.
+      const reserve = async (retrySafe = false) => {
         const day = new Date().toISOString().slice(0, 10);
         const usage = await readJson(this.dailyFile);
         const reserved = usage?.day === day ? usage.reserved : [];
         if (reserved.includes(finding.fingerprint)) {
-          return ['unverified', 'Draft saved. An earlier filing attempt could not be verified.'];
+          return retrySafe ? undefined : ['unverified', 'Draft saved. An earlier filing attempt could not be verified.'];
         }
         if (reserved.length >= limit) return ['limited', 'Draft saved. The daily automatic issue limit was reached.'];
         // A request may create an issue even if the client loses its response.
@@ -238,7 +240,7 @@ export class Findings {
       try {
         const context = this.submissionContext();
         if (context.relay) {
-          const blocked = await reserve();
+          const blocked = await reserve(true);
           if (blocked) return draft(...blocked);
           const result = await this.#relayFinding(finding, 'issue', context);
           if (result) return await filed(result, !result.first);
