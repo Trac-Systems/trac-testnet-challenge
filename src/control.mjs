@@ -6,24 +6,13 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Challenge } from './challenge.mjs';
 import { HOST, networkMode, READER_LIMIT_MS } from './rails.mjs';
-import { privateDir, readJson, writeJson } from './storage.mjs';
+import { controlPath, privateDir, processAlive, readJson, writeJson } from './storage.mjs';
 
 export const logPath = data => join(data, 'lab.log');
-const file = (data, name) => join(data, 'control.' + name);
 const tokenPattern = /^[a-zA-Z0-9_-]{43}$/;
 
-function processAlive(pid) {
-  if (!Number.isSafeInteger(pid) || pid < 1) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-}
-
 async function claim(data) {
-  const lock = file(data, 'lock');
+  const lock = controlPath(data, 'lock');
   const temp = await mkdtemp(join(data, '.lock-'));
   const candidate = join(temp, 'owner');
   try {
@@ -34,7 +23,7 @@ async function claim(data) {
       if (error.code !== 'EEXIST') throw error;
       const owner = await readJson(lock);
       if (processAlive(owner?.pid)) throw new Error('A Challenge already owns this data folder.');
-      const recovery = file(data, 'recover');
+      const recovery = controlPath(data, 'recover');
       let guard;
       try {
         guard = await open(recovery, 'wx', 0o600);
@@ -134,8 +123,8 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
         process.off('SIGINT', stop);
         process.off('SIGTERM', stop);
       }
-      await Promise.allSettled([pendingLog, rm(file(data, 'info'), { force: true }), rm(file(data, 'token'), { force: true })]);
-      await rm(file(data, 'lock'), { force: true });
+      await Promise.allSettled([pendingLog, rm(controlPath(data, 'info'), { force: true }), rm(controlPath(data, 'token'), { force: true })]);
+      await rm(controlPath(data, 'lock'), { force: true });
     }
   }
 
@@ -159,15 +148,15 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
     await listening;
     lifecycle.signal.throwIfAborted();
     const port = server.address().port;
-    const stage = file(data, 'token.next');
+    const stage = controlPath(data, 'token.next');
     try {
       await rm(stage, { force: true });
       await writeFile(stage, token + '\n', { mode: 0o600, flag: 'wx' });
-      await rename(stage, file(data, 'token'));
+      await rename(stage, controlPath(data, 'token'));
     } finally {
       await rm(stage, { force: true });
     }
-    await writeJson(file(data, 'info'), { pid: process.pid, port, mode });
+    await writeJson(controlPath(data, 'info'), { pid: process.pid, port, mode });
     log('Challenge started in ' + mode + ' mode.');
     return port;
   })();
@@ -191,11 +180,11 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
 }
 
 export async function callControl(data, name, args = {}, { fetcher = fetch, timeout = 150_000 } = {}) {
-  const info = await readJson(file(data, 'info'));
+  const info = await readJson(controlPath(data, 'info'));
   if (!info || !Number.isInteger(info.port) || info.port < 1 || info.port > 65535 || !processAlive(info.pid)) {
     throw new Error('The Challenge is not running.');
   }
-  const token = (await readFile(file(data, 'token'), 'utf8').catch(error => {
+  const token = (await readFile(controlPath(data, 'token'), 'utf8').catch(error => {
     if (error.code === 'ENOENT') throw new Error('The Challenge is not running.');
     throw error;
   })).trim();

@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { callControl, logPath, serve, waitForControl } from '../src/control.mjs';
 import { runMcp } from '../src/mcp.mjs';
 import { networkMode } from '../src/rails.mjs';
-import { dataPath } from '../src/storage.mjs';
+import { controlPath, dataPath } from '../src/storage.mjs';
 import { WalletStore } from '../src/wallet.mjs';
 
 const usage = `Trac Testnet Challenge
@@ -98,7 +97,7 @@ async function stop(data, call) {
     throw error;
   }
   for (let i = 0; i < 300; i++) {
-    const owned = await stat(join(data, 'control.lock')).then(() => true, error => {
+    const owned = await stat(controlPath(data, 'lock')).then(() => true, error => {
       if (error.code === 'ENOENT') return false;
       throw error;
     });
@@ -110,11 +109,11 @@ async function stop(data, call) {
 
 async function command(input) {
   const { positional: [group, action, arg, more], options } = parseOptions(input);
-  const data = dataPath(options.data);
+  if (!group || group === '--help' || group === 'help') return process.stdout.write(usage + '\n');
   const mode = networkMode(options.network);
+  const data = await dataPath(options.data);
   const call = (name, args) => callControl(data, name, args);
 
-  if (!group || group === '--help' || group === 'help') return process.stdout.write(usage + '\n');
   if (group === 'start') return start(data, mode, options.foreground, call);
   if (group === 'stop') return stop(data, call);
   if (group === 'status') return status(call);

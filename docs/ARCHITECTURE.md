@@ -31,6 +31,21 @@ Driving the node: no console automation. The MSB class exposes what the interact
 (`state.*`: balance, node entry, fee, signed/unsigned length, epochs) and the Handlers class (node status, tx details…).
 The interactive console stays available for humans (`challenge console`).
 
+The default data directory is `~/.trac-testnet-challenge`. A standalone
+`challenge status --json` or `challenge start` migrates the legacy
+`~/.msb-beta-lab` directory by renaming it on disk and creating a compatibility
+symlink at the old path. If a daemon still owns the legacy directory, run
+`challenge stop` and then retry the default-path command. If both directories
+exist separately, the Challenge uses the new one and warns about the old one.
+If the rename fails, the Challenge warns and continues using the old directory.
+
+An explicit `--data` path, `CHALLENGE_DATA`, or the `LAB_DATA` fallback bypasses
+migration. AgentHub passes the data directory explicitly. To move a legacy
+default directory before starting the Challenge in AgentHub, run the
+standalone status command first without a data override. Set
+`CHALLENGE_WALLET_PASSWORD` for the migrated wallet. The Challenge also accepts
+`LAB_WALLET_PASSWORD` when the new variable is unset.
+
 ## Tester journey (one main action at each step)
 
 1. Install (through the hub or standalone) → wallet created or imported → address shown.
