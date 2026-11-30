@@ -48,10 +48,10 @@ standalone status command first without a data override. Set
 
 ## Tester journey (one main action at each step)
 
-1. Install (through the hub or standalone) → wallet created or imported → address shown.
+1. Start the app in AgentHub. On a fresh install choose **Create wallet** in **Deposit TNK** to connect the public testnet. A saved Challenge wallet connects at startup.
 2. Fund: faucet (https://faucet.trac.network, no wallet needed) → balance visible.
 3. Node syncs on the beta testnet → "Synced".
-4. Missions start through autopilot or individually. All mission writes use private Challenge networks.
+4. Missions start through Autopilot or individually. The daemon can run a separate private loopback fixture while the public wallet stays connected. The fixture uses its own generated, locally funded wallet. Public balances and the spending budget come from the public node.
 5. To validate, save a whitelist request and give the wallet address to the testnet whitelist operator. After signed
    approval, confirm the 0.03 TNK fee and 0.30 TNK stake. Keep the session online while validating. Confirm a 0.03 TNK
    fee to stop validating and release the stake.
@@ -107,14 +107,19 @@ the finding as a draft with its status. Manual filings and private reports retai
 
 ### Public testnet sessions
 
-`challenge start --network testnet` starts a wallet-backed MSB node if the data folder has a Challenge wallet.
+Both AgentHub manifests start the public testnet session. Standalone, `challenge start --network testnet` selects the
+same session and bare `challenge start` selects the standalone private mode. Without a wallet, the public session starts
+in setup and shows **Create wallet** in **Deposit TNK**. The same daemon connects after wallet creation and updates the
+box with the address, QR code and confirmed balance.
+
+The wallet-backed MSB node starts automatically when the data folder has a Challenge wallet.
 It keeps the validator observer running and persists the Autobase store and writer key under
 `{data}/testnet-node/<wallet-address>/`. Restart with the same folder to retain validator identity. The wallet session
 runs until the operator stops it. Stopping closes the RPC, node and discovery sockets. Use the explicit leave action to
 release the stake before stopping. Peer discovery, connection concurrency and local HTTP connections have fixed limits,
 and one tester write runs at a time. The single MSB store grows with the replicated ledger.
 
-`--read-only` or a testnet start before wallet creation uses a disposable walletless node with a ten-minute deadline.
+`--read-only` uses a disposable walletless node with a ten-minute deadline.
 Both session types pin the public beta discovery settings and expose read-only MSB RPC on loopback. The Node tab
 and `challenge_node_status` show signed and unsigned lengths, replication health and the signed epoch. The public
 diagnostics also report the first positive confirmed length and the signed admin balance. The pinned MSB OpenAPI lists
@@ -145,6 +150,9 @@ a public mainnet RPC, so the Challenge skips the external comparison for the bet
 - Network allow-list: beta testnet and the private network only. Mainnet and the Trac mainnet indexers are refused in the
   tools (network id + bootstrap check before any write).
 - Private Challenge sessions enforce mission submission rates and mission time and TNK budgets.
+- Autopilot and the mission tools pass only private fixtures to mission code. Direct public wallet tools, public RPC
+  reads and Deposit TNK continue using the public node while a private fixture is up. Direct HTLC tools require
+  standalone private mode.
 - The manifests declare money-moving tools as `moneyTools` for AgentHub approvals. Validator panels carry the exact testnet amounts.
 - Findings require reproduction steps. Explore files eligible public findings automatically. Security-class findings
   use the private reporting workflow.
@@ -152,7 +160,7 @@ a public mainnet RPC, so the Challenge skips the external comparison for the bet
 
 ## MCP tools (challenge_*)
 
-status, wallet (address/balance, never secrets), faucet_link, node_status, validator_status, request_whitelist, check_whitelist,
+status, wallet (address/balance), wallet_create, faucet_link, node_status, validator_status, request_whitelist, check_whitelist,
 testnet_quote, become_validator, unstake, validator_request_whitelist, validator_join, validator_leave, transfer,
 htlc_lock, htlc_claim, htlc_refund, epochs, endpoints_check, mission_list,
 mission_write, mission_run, mission_show, mission_delete, mission_settings, mission_stop, autopilot (focus, load, budget),

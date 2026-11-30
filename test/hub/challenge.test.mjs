@@ -34,9 +34,9 @@ async function captureOverview(page) {
     await tab.waitForSelector('.app');
     await tab.evaluate(appId => { location.hash = '#/app/' + appId; }, id);
     await tab.locator('#tab-overview[aria-selected="true"]').waitFor();
+    await tab.getByRole('button', { name: 'Create wallet', exact: true }).waitFor();
     await tab.getByRole('heading', { name: 'Test areas', exact: true }).waitFor();
     await tab.getByRole('heading', { name: 'Autopilot', exact: true }).waitFor();
-    await tab.getByText('Synced', { exact: true }).waitFor();
     await tab.evaluate(() => document.fonts.ready.then(() => undefined));
     assert.equal(await tab.locator('html').getAttribute('data-theme'), 'dark');
     assert.ok(!tab.url().includes(page.token));
@@ -168,7 +168,8 @@ test('Challenge installs through review, starts through the page and matches sta
   const challengeCli = (directory, ...args) => checkedRun([process.execPath, join(installed.app, 'bin/challenge.mjs'), ...args, '--data', directory],
     { env, cwd: installed.app, timeoutMs: 45_000 }, 'Challenge ' + args.join(' ')).then(JSON.parse);
   cleanup.push(() => challengeCli(standaloneData, 'stop'));
-  await Promise.all([challengeCli(data, 'wallet', 'create'), challengeCli(standaloneData, 'wallet', 'create')]);
+  // Test the Hub's setup screen and private missions without connecting a public wallet.
+  await challengeCli(standaloneData, 'wallet', 'create');
   assert.equal((await challengeCli(standaloneData, 'start')).running, true);
   const direct = await directClient({ ...installed, data: standaloneData });
   cleanup.push(() => direct.close());
@@ -186,9 +187,14 @@ test('Challenge installs through review, starts through the page and matches sta
     const network = await challengeCall(client, 'challenge_network_up', { peers: 4 }, 150_000);
     assert.equal(network.nodes, 5);
     assert.deepEqual(await challengeCall(client, 'challenge_network_status'), network);
-    assert.equal((await challengeCall(client, 'challenge_wallet')).balance, '20');
+    assert.equal((await challengeCall(client, 'challenge_wallet')).balance, client === hub ? null : '20');
     const node = await challengeCall(client, 'challenge_node_status');
-    assert.ok(node.signed > 0 && node.peers > 0);
+    if (client === hub) {
+      assert.equal(node.testnetSession, 'setup');
+      assert.equal(node.rpc, undefined);
+      const health = await fetch(network.rpc + '/v1/health', { signal: AbortSignal.timeout(5_000) });
+      assert.deepEqual(await health.json(), { ok: true });
+    } else assert.ok(node.signed > 0 && node.peers > 0);
   }));
   const [viaHub, standalone] = await Promise.all(clients.map(client => runMissions(client, challengeCall)));
   assert.deepEqual(viaHub, standalone);
@@ -198,12 +204,11 @@ test('Challenge installs through review, starts through the page and matches sta
   const state = (await ok(page, '/api/state')).apps.find(app => app.id === id);
   assert.deepEqual(detail.tabs, registry.tabs);
   assert.deepEqual(state.tabs, detail.tabs);
-  // The deposit box is for the public testnet only; this private Lab sends no data for it, so the Hub leaves it out.
-  const testnetOnly = new Set(['Deposit TNK']);
+  const isFundedDeposit = panel => panel.title === 'Deposit TNK' && panel.type === 'kv';
   const layout = detail.panels.map(({ data, ...layout }) => layout);
-  assert.deepEqual(state.panels.filter(panel => !testnetOnly.has(panel.title)), layout);
-  assert.ok(!layout.some(panel => testnetOnly.has(panel.title)));
-  const expected = registry.panels.filter(panel => !testnetOnly.has(panel.title));
+  assert.deepEqual(state.panels.filter(panel => !isFundedDeposit(panel)), layout);
+  assert.ok(!layout.some(isFundedDeposit));
+  const expected = registry.panels.filter(panel => !isFundedDeposit(panel));
   assert.equal(detail.running, true);
   assert.equal(detail.status.privateNetwork.nodes, 5);
   assert.equal(detail.panels.length, expected.length);
@@ -212,7 +217,9 @@ test('Challenge installs through review, starts through the page and matches sta
   const checks = detail.panels.find(panel => panel.type === 'checks').data.items;
   // Transactions, HTLC, epochs, endpoints and network pass; subnets wait for the trac-peer beta.
   assert.deepEqual(checks.filter(item => item.state === 'pass').map(item => item.id ?? item.label).length, 5);
-  assert.equal(detail.panels.find(panel => panel.title === 'Wallet').data.items[0].value, detail.status.wallet.address);
+  const deposit = detail.panels.find(panel => panel.title === 'Deposit TNK');
+  assert.match(deposit.data.text, /no wallet yet/);
+  assert.equal(deposit.data.action.tool, 'challenge_wallet_create');
   assert.equal(detail.panels.find(panel => panel.title === 'Your node').data.items.find(item => item.label === 'Peers').value,
     detail.status.peers);
   if (process.env.AGENT_HUB_CHALLENGE_SCREENSHOT === '1') await captureOverview(page);

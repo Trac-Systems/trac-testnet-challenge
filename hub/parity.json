@@ -57,11 +57,31 @@
       "status": "listed",
       "invoked": false
     },
+    "challenge_mission_delete": {
+      "status": "listed",
+      "invoked": false
+    },
+    "challenge_mission_list": {
+      "status": "listed",
+      "invoked": false
+    },
     "challenge_mission_run": {
       "status": "listed",
       "invoked": false
     },
+    "challenge_mission_settings": {
+      "status": "listed",
+      "invoked": false
+    },
+    "challenge_mission_show": {
+      "status": "listed",
+      "invoked": false
+    },
     "challenge_mission_stop": {
+      "status": "listed",
+      "invoked": false
+    },
+    "challenge_mission_write": {
       "status": "listed",
       "invoked": false
     },
@@ -105,6 +125,10 @@
       "status": "proven",
       "invoked": true
     },
+    "challenge_testnet_quote": {
+      "status": "listed",
+      "invoked": false
+    },
     "challenge_transfer": {
       "status": "listed",
       "invoked": false
@@ -132,6 +156,10 @@
     "challenge_wallet": {
       "status": "proven",
       "invoked": true
+    },
+    "challenge_wallet_create": {
+      "status": "listed",
+      "invoked": false
     }
   }
 }
