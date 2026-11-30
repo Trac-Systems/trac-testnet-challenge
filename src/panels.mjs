@@ -2,6 +2,7 @@ import { amountInUnits, tnk } from './rails.mjs';
 import { maxMissionSeconds, missionFocus, testAreas, testnetFaucet } from './mission-options.mjs';
 import { performanceArea, performanceCapacity } from './performance-options.mjs';
 import { testnetFee, testnetJoinCost, testnetStake } from './testnet-writes.mjs';
+import { msbVersion } from './versions.mjs';
 
 const item = (label, value, extra = {}) => ({ label, value: value ?? '—', ...extra });
 const validatorCost = amountInUnits('0.33');
@@ -94,7 +95,7 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     ...(notStarted && { caption: 'Run autopilot to start the private network.' }),
   };
   const nodeItems = [item('Network', node.network), item('Peers', node.peers), item('Epoch', node.epoch),
-    item('Confirmed length', node.signed), item('MSB', '0.3.0-beta.5')];
+    item('Confirmed length', node.signed), item('MSB', msbVersion())];
   const sessionItems = node.network === 'testnet' ? [
     item('Session', { wallet: 'Wallet', setup: 'Wallet setup', reader: 'Read-only' }[node.testnetSession]),
     ...(spending ? [item('Local writer', spending.localWriter ? 'Active' : 'Inactive')] : []),

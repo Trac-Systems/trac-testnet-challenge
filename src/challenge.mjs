@@ -13,6 +13,7 @@ import { readJson, writeJson } from './storage.mjs';
 import { TestnetWrites } from './testnet-writes.mjs';
 import { htlc, transfer } from './transactions.mjs';
 import { generateWallet, WalletStore } from './wallet.mjs';
+import { msbVersion } from './versions.mjs';
 
 export class Challenge {
   #tail = Promise.resolve();
@@ -100,7 +101,7 @@ export class Challenge {
     const missionList = this.missions.list();
     const autopilot = this.missions.autopilotStatus();
     const automaticIssues = { ...issueUsage, last: findings.find(finding => finding.automatic)?.automatic ?? null };
-    return { running: !this.#closing, startedAt: this.startedAt, mode: this.mode, msb: '0.3.0-beta.5',
+    return { running: !this.#closing, startedAt: this.startedAt, mode: this.mode, msb: msbVersion(),
       ...node, wallet, validator, ...(spending && { spending }), privateNetwork, active, autopilot, automaticIssues,
       missionSettings: this.missions.settings,
       panels: panels({ node, wallet, validator, privateNetwork, missions: missionList, results: this.missions.results,

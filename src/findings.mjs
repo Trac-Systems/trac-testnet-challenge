@@ -4,6 +4,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { privateDir, readJson, writeJson } from './storage.mjs';
 import { scenarios } from './scenarios.mjs';
+import { msbVersion } from './versions.mjs';
 
 const repo = 'Trac-Systems/main_settlement_bus';
 const root = 'https://github.com/' + repo;
@@ -33,7 +34,7 @@ function requiredText(value, max, name) {
 
 function description(finding) {
   return [
-    'MSB 0.3.0-beta.5, private Challenge network',
+    'MSB ' + msbVersion() + ', private Challenge network',
     '## Reproduction', 'Mission: ' + finding.repro.mission, finding.repro.steps,
     '## Evidence', finding.evidence, '<!-- msb-lab:' + finding.fingerprint + ' -->',
   ].join('\n\n');
