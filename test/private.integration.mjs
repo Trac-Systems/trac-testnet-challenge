@@ -146,9 +146,20 @@ test('AgentHub wallet setup, testnet spending and independent private missions s
   let daemon;
   let node;
   let walletStarts = 0;
+  const issues = [];
   const options = {
     installSignals: false,
     assertTestnetNetwork: assertPrivate,
+    autoJoinMs: 250,
+    // Whitelist requests become GitHub issues; this loopback run records them instead.
+    whitelistClient: {
+      available: async () => true,
+      find: async () => issues[0]?.url,
+      create: async (title, body) => {
+        issues.push({ title, body, url: 'https://github.com/Trac-Systems/trac-testnet-challenge/issues/' + (issues.length + 1) });
+        return issues.at(-1).url;
+      },
+    },
     async openTestnetWallet(_data, wallet) {
       if (++walletStarts === 1) throw new Error('Testnet connection temporarily unavailable.');
       node = await openPrivateNode(directory, fixture.identity, fixture.epochInterval, wallet);
@@ -217,12 +228,23 @@ test('AgentHub wallet setup, testnet spending and independent private missions s
       { signal: AbortSignal.timeout(5_000) });
     assert.deepEqual(await privateBalance.json(), { address, balance: '0' });
 
-    const request = await tool('request_whitelist', {});
+    await assert.rejects(call('request_whitelist', { joinWhenWhitelisted: true }), /Confirm 0\.33 TNK/);
+    const request = await tool('request_whitelist', { confirmTnk: '0.33' });
     assert.equal(request.address, address);
     assert.equal(request.network, 'testnet');
-    assert.deepEqual(await tool('request_whitelist', {}), request);
-    assert.equal((await tool('check_whitelist', {})).state, 'requested');
+    assert.equal(request.url, 'https://github.com/Trac-Systems/trac-testnet-challenge/issues/1');
+    assert.equal(request.joinWhenWhitelisted, true);
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].title, new RegExp(address));
+    assert.match(issues[0].body, /challenge-whitelist:/);
+    assert.deepEqual(await tool('request_whitelist', { confirmTnk: '0.33' }), request);
+    assert.equal(issues.length, 1);
+    const requested = await tool('check_whitelist', {});
+    assert.equal(requested.state, 'requested');
+    assert.equal(requested.request.url, request.url);
     await assert.rejects(call('become_validator', { confirmTnk: '0.33' }), /whitelisted/);
+    await assert.rejects(call('become_validator', { confirmTnk: '0.3' }), /Confirm 0\.33 TNK/);
+    await assert.rejects(call('validator_join', { peer: 1, confirmTnk: '0.33' }), /your own Challenge wallet/);
 
     const to = fixture.primary.wallet.address;
     const recipientBefore = await fixture.primary.getBalance(to);
@@ -254,21 +276,17 @@ test('AgentHub wallet setup, testnet spending and independent private missions s
     assert.equal((await call('status')).spending.used, '0.13');
     assert.deepEqual(await tool('network_down', {}), { running: false, nodes: 0 });
     assert.equal((await call('status')).rpc, status.rpc);
-    await fixture.whitelist(node);
-    const approved = await waitFor('signed whitelist approval', async () => {
-      const result = await call('status');
-      return result.validator.state === 'whitelisted' && result;
-    });
-    const joinAction = approved.panels.validator.action;
-    assert.equal(joinAction.money.value, '0.33');
-    assert.equal(joinAction.disabled, undefined);
-    await assert.rejects(call('become_validator', { confirmTnk: '0.3' }), /Confirm 0\.33 TNK/);
-    await assert.rejects(call('validator_join', { peer: 1, confirmTnk: '0.33' }), /your own Challenge wallet/);
     await waitFor('the next submission slot', () => performance.now() - sentAt > 1_000);
-    const joined = await tool('become_validator', joinAction.args);
+    // The operator whitelists the address; the Challenge joins on its own with the consent from the request.
+    await fixture.whitelist(node);
+    const auto = await waitFor('automatic validator join', async () => {
+      const result = await call('status');
+      return result.validator.state === 'validator' && !result.spending.busy && result;
+    }, { timeout: 60_000 });
+    assert.match((await call('check_whitelist')).request.join.status, /^(submitted|joined)$/);
+    const joined = auto.spending.transactions.become_validator;
     assert.equal(joined.status, 'confirmed');
-    assert.equal(joined.state, 'validator');
-    assert.equal(joined.stake, '0.3');
+    assert.equal(auto.validator.stake, '0.3');
     await fixture.confirmed(joined.tx);
     await waitFor('local writer eligibility', () => node.state.isWritable());
     const writerKey = node.state.writingKey.toString('hex');

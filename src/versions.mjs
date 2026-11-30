@@ -12,3 +12,13 @@ export function msbVersion() {
   }
   return msb;
 }
+
+let challenge;
+
+export function challengeVersion() {
+  if (challenge === undefined) {
+    try { challenge = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version; }
+    catch { challenge = 'unknown'; }
+  }
+  return challenge;
+}

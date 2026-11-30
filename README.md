@@ -23,8 +23,9 @@ The Challenge runs as an app in [AgentHub](https://github.com/Trac-Systems/agent
 
 Mainnet is refused. The Challenge never moves funds on its own beyond the budgets you set.
 
-To become a validator, ask for whitelisting with `challenge_request_whitelist`; the testnet admin approves addresses
-(see the challenge announcement for where to send yours).
+To become a validator, ask for whitelisting with `challenge_request_whitelist`. It opens an issue in this repository
+with your wallet address; the testnet operator whitelists it and closes the issue. If you agree to the 0.33 TNK stake
+and fee when you ask, the Challenge then joins as a validator on its own.
 
 ## Install
 

@@ -20,10 +20,14 @@ const specs = [
   ['faucet_link', 'Check how this Challenge session is funded.', {}, [], 'read'],
   ['node_status', 'Read MSB replication and node status.', {}, [], 'read'],
   ['validator_status', 'Read the wallet’s validator role.', {}, [], 'read'],
-  ['validator_request_whitelist', 'Save the wallet address for whitelist approval.', {}, [], 'local'],
+  ['validator_request_whitelist', 'Open a validator whitelist request (a GitHub issue in Trac-Systems/trac-testnet-challenge). Pass ' +
+    'confirmTnk "0.33" with the user\'s approval to join as a validator automatically once whitelisted (0.30 stake + 0.03 fee).',
+    { confirmTnk: { type: 'string', description: 'Exact user-approved TNK for the automatic join: 0.33.' }, joinWhenWhitelisted: boolean }, []],
   ['validator_join', 'Join as a validator. Public testnet stake and fee require an exact TNK confirmation.', { peer: integer, ...testnetConsent }, []],
   ['validator_leave', 'Leave the validator role. The public testnet fee requires an exact TNK confirmation.', { peer: integer, ...testnetConsent }, []],
-  ['request_whitelist', 'Save the wallet address for whitelist approval.', {}, [], 'local'],
+  ['request_whitelist', 'Open a validator whitelist request (a GitHub issue in Trac-Systems/trac-testnet-challenge). Pass ' +
+    'confirmTnk "0.33" with the user\'s approval to join as a validator automatically once whitelisted (0.30 stake + 0.03 fee).',
+    { confirmTnk: { type: 'string', description: 'Exact user-approved TNK for the automatic join: 0.33.' }, joinWhenWhitelisted: boolean }, []],
   ['check_whitelist', 'Check the wallet’s whitelist status.', {}, [], 'read'],
   ['testnet_quote', 'Read the total TNK debit, fees and stake before asking the user to confirm a testnet write.',
     { action: { type: 'string', pattern: '^(transfer|become_validator|unstake)$' }, to: string, amount: string }, ['action'], 'read'],

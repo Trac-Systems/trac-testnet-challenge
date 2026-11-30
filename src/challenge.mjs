@@ -10,16 +10,23 @@ import { panels } from './panels.mjs';
 import { PrivateNetwork } from './private-network.mjs';
 import { networkMode } from './rails.mjs';
 import { readJson, writeJson } from './storage.mjs';
-import { TestnetWrites } from './testnet-writes.mjs';
+import { TestnetWrites, testnetJoinCost } from './testnet-writes.mjs';
 import { htlc, transfer } from './transactions.mjs';
 import { generateWallet, WalletStore } from './wallet.mjs';
 import { msbVersion } from './versions.mjs';
+import { fileWhitelistRequest, whitelistIssues } from './whitelist-requests.mjs';
+
+// After a whitelist request with the user's 0.33 TNK consent, check this often and join once whitelisted.
+export const AUTO_JOIN_MS = 60_000;
+const SUBMIT_GRACE_MS = 10 * 60_000;
 
 export class Challenge {
   #tail = Promise.resolve();
   #closing = false;
+  #autoJoinTimer = null;
+  #autoJoinBusy = false;
 
-  constructor(data, mode, { gh, issueClient, log = () => {}, readOnly = false, tnkBudget,
+  constructor(data, mode, { gh, issueClient, whitelistClient, autoJoinMs = AUTO_JOIN_MS, log = () => {}, readOnly = false, tnkBudget,
     openTestnetWallet = startBetaWallet, assertTestnetNetwork } = {}) {
     this.data = data;
     this.mode = networkMode(mode);
@@ -30,6 +37,8 @@ export class Challenge {
     this.missions = new Missions(data, this.findings, log);
     this.whitelistQueue = join(data, 'whitelist-requests.json');
     this.testnetWhitelist = join(data, 'testnet-whitelist-request.json');
+    this.whitelistClient = whitelistClient ?? whitelistIssues(gh);
+    this.autoJoinMs = autoJoinMs;
     this.network = null;
     this.testnet = null;
     this.writes = null;
@@ -72,6 +81,7 @@ export class Challenge {
       this.testnet = session;
       this.writes = writes;
       this.testnetSession = 'wallet';
+      this.#armAutoJoin();
     } catch (error) {
       await session.close();
       throw error;
@@ -120,9 +130,14 @@ export class Challenge {
       const queue = await readJson(this.whitelistQueue, []);
       if (queue.some(item => item.address === this.address)) return { ...state, state: 'requested' };
     }
-    if (state.state === 'none' && this.address && this.mode === 'testnet') {
+    if (this.address && this.mode === 'testnet') {
       const request = await readJson(this.testnetWhitelist);
-      if (request?.address === this.address) return { ...state, state: 'requested' };
+      // Version 1 requests were only saved locally and never reached the operator: treat them as not requested.
+      if (request?.version === 2 && request.address === this.address) {
+        const { url, link, joinWhenWhitelisted, join } = request;
+        const info = { url, link, joinWhenWhitelisted: Boolean(joinWhenWhitelisted), ...(join && { join }) };
+        return { ...state, ...(state.state === 'none' && { state: 'requested' }), request: info };
+      }
     }
     return state;
   }
@@ -203,16 +218,80 @@ export class Challenge {
     return this.writes;
   }
 
-  async #requestTestnetWhitelist() {
+  async #requestTestnetWhitelist(args = {}) {
     this.#publicWrites();
     const { state } = await this.#validator();
     if (state !== 'none' && state !== 'requested') return { address: this.address, state, message: 'This wallet is already whitelisted.' };
-    let request = await readJson(this.testnetWhitelist);
-    if (request?.address !== this.address) {
-      request = { address: this.address, requestedAt: new Date().toISOString(), network: 'testnet' };
-      await writeJson(this.testnetWhitelist, request);
+    const joinWhenWhitelisted = args.joinWhenWhitelisted ?? args.confirmTnk !== undefined;
+    if (typeof joinWhenWhitelisted !== 'boolean') throw new Error('joinWhenWhitelisted must be true or false.');
+    if (joinWhenWhitelisted && args.confirmTnk !== testnetJoinCost) {
+      throw new Error('Confirm ' + testnetJoinCost + ' TNK (0.30 stake + 0.03 fee) to join as a validator once whitelisted, ' +
+        'or pass joinWhenWhitelisted: false.');
     }
-    return { ...request, state: 'requested', message: 'Request saved locally. Give the address to the testnet whitelist operator.' };
+    const previous = await readJson(this.testnetWhitelist);
+    const same = previous?.version === 2 && previous.address === this.address;
+    const filing = same && previous.url ? { filed: true, url: previous.url }
+      : await fileWhitelistRequest(this.whitelistClient, this.address);
+    const request = { version: 2, address: this.address, network: 'testnet',
+      requestedAt: same ? previous.requestedAt : new Date().toISOString(),
+      ...(filing.url ? { url: filing.url } : { link: filing.link }),
+      joinWhenWhitelisted, ...(joinWhenWhitelisted && { confirmTnk: testnetJoinCost }) };
+    await writeJson(this.testnetWhitelist, request);
+    this.#armAutoJoin();
+    const message = (filing.url
+      ? 'Whitelist request on GitHub: ' + filing.url + '. The testnet operator whitelists the address and closes the issue.'
+      : 'GitHub CLI is not signed in on this computer, so nothing was sent yet. Open this link to file the request: ' + filing.link) +
+      (joinWhenWhitelisted ? ' Once whitelisted, the Challenge joins as a validator on its own (' + testnetJoinCost + ' TNK).' : '');
+    return { ...request, state: 'requested', message };
+  }
+
+  #armAutoJoin() {
+    if (this.#autoJoinTimer || this.#closing || this.mode !== 'testnet' || this.testnetSession !== 'wallet') return;
+    this.#autoJoinTimer = setInterval(() => { void this.#autoJoinTick(); }, this.autoJoinMs);
+    this.#autoJoinTimer.unref?.();
+    void this.#autoJoinTick();
+  }
+
+  #stopAutoJoin() {
+    clearInterval(this.#autoJoinTimer);
+    this.#autoJoinTimer = null;
+  }
+
+  /** Join as a validator once the operator whitelists the address, with the consent stored by the request. */
+  async autoJoinTick() { return this.#autoJoinTick(); }
+
+  async #autoJoinTick() {
+    if (this.#autoJoinBusy || this.#closing) return;
+    this.#autoJoinBusy = true;
+    try {
+      const request = await readJson(this.testnetWhitelist);
+      if (request?.version !== 2 || request.address !== this.address || !request.joinWhenWhitelisted ||
+        request.join?.status === 'joined') {
+        this.#stopAutoJoin();
+        return;
+      }
+      const at = new Date().toISOString();
+      const { state } = await validatorStatus(this.localNode, this.address);
+      if (state === 'validator' || state === 'indexer') {
+        await writeJson(this.testnetWhitelist, { ...request, join: { ...request.join, status: 'joined', at } });
+        this.log('Joined the public testnet as a validator.');
+        this.#stopAutoJoin();
+        return;
+      }
+      if (state !== 'whitelisted' || !this.writes) return;
+      if (request.join?.status === 'submitted' && Date.now() - Date.parse(request.join.at) < SUBMIT_GRACE_MS) return;
+      try {
+        const receipt = await this.writes.submit('become_validator', { confirmTnk: request.confirmTnk });
+        await writeJson(this.testnetWhitelist, { ...request, join: { status: 'submitted', at, ...(receipt?.tx && { tx: receipt.tx }) } });
+        this.log('Whitelisted: sent the validator join (' + request.confirmTnk + ' TNK).');
+      } catch (error) {
+        await writeJson(this.testnetWhitelist, { ...request, join: { status: 'waiting', at, message: error.message } });
+      }
+    } catch {
+      // A failed status read is retried at the next tick.
+    } finally {
+      this.#autoJoinBusy = false;
+    }
   }
 
   async #changeValidator(args, joinRole) {
@@ -247,7 +326,7 @@ export class Challenge {
       case 'check_whitelist': return this.#validator();
       case 'request_whitelist':
       case 'validator_request_whitelist': return this.#mutate(() =>
-        this.mode === 'testnet' ? this.#requestTestnetWhitelist() : this.#requestWhitelist(), { duringMission: this.mode === 'testnet' });
+        this.mode === 'testnet' ? this.#requestTestnetWhitelist(args) : this.#requestWhitelist(), { duringMission: this.mode === 'testnet' });
       case 'become_validator':
       case 'validator_join': return this.mode === 'testnet' ? this.#publicWrites().submit('become_validator', args)
         : this.#mutate(() => this.#changeValidator(args, true));
@@ -310,6 +389,7 @@ export class Challenge {
 
   async close() {
     this.#closing = true;
+    this.#stopAutoJoin();
     await this.#exclusive(async () => {
       const drainingWrites = this.writes?.close();
       try {

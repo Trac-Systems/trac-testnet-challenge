@@ -14,6 +14,8 @@ function validatorPanel(validator, wallet, node, spending) {
   };
   const actions = {
     none: { label: 'Request whitelisting', tool: 'challenge_request_whitelist',
+      money: { value: testnetJoinCost, unit: 'TNK', text: 'Opens a whitelist request on GitHub. Once the testnet operator ' +
+        'whitelists the address, the Challenge stakes ' + testnetStake + ' TNK and pays a ' + testnetFee + ' TNK fee to become a validator.' },
       ...(!wallet.address && { disabled: 'Create or import a Challenge wallet first.' }) },
     requested: { label: 'Check again', tool: 'challenge_check_whitelist' },
     whitelisted: { label: 'Become a validator', tool: 'challenge_become_validator',
@@ -42,7 +44,21 @@ function validatorPanel(validator, wallet, node, spending) {
       }
     }
   }
-  return { state: validator.state, label: labels[validator.state], facts: [item('Stake', validator.stake + ' TNK')],
+  const request = validator.request;
+  const facts = [item('Stake', validator.stake + ' TNK')];
+  let label = labels[validator.state];
+  let link;
+  if (request && validator.state === 'requested') {
+    if (request.url) link = { label: 'Open the request', href: request.url };
+    else {
+      label = 'Request not sent yet';
+      link = { label: 'File the request on GitHub', href: request.link, primary: true };
+    }
+    facts.push(item('After whitelisting', request.joinWhenWhitelisted ? 'Joins as a validator (' + testnetJoinCost + ' TNK)' : 'Waits for you'));
+  }
+  if (request?.join?.status === 'waiting' && validator.state === 'whitelisted') facts.push(item('Automatic join', request.join.message));
+  if (request?.join?.status === 'submitted' && validator.state === 'whitelisted') facts.push(item('Automatic join', 'Sent, waiting for confirmation'));
+  return { state: validator.state, label, facts, ...(link && { link }),
     ...(action && { action: { args: {}, primary: true, ...action } }) };
 }
 
