@@ -110,9 +110,10 @@ test('plugin time and memory limits stop the child and clean up its work directo
 test('custom runs enforce TNK, write and peer limits and refuse public destinations', async t => {
   quiet(t);
   const data = await scratchDirectory(t);
-  const challenge = new Challenge(data, 'private', { issueClient: offlineIssues });
+  const challenge = new Challenge(data, 'testnet', { issueClient: offlineIssues });
   await challenge.start();
   try {
+    assert.equal((await challenge.status()).testnetSession, 'setup');
     const id = 'check-rails';
     const program = source(id, `
       const rejected = async action => {
@@ -165,8 +166,8 @@ test('custom runs enforce TNK, write and peer limits and refuse public destinati
     assert.equal(result.evidence.sameAddress, true);
     assert.equal((await readdir(data)).some(name => name.startsWith('private-')), false);
 
-    const reader = new Challenge(data, 'testnet', { issueClient: offlineIssues });
-    await assert.rejects(reader.call('mission_run', { id }), /only on a private Challenge network/);
+    const reader = new Challenge(data, 'testnet', { issueClient: offlineIssues, readOnly: true });
+    await assert.rejects(reader.call('mission_run', { id }), /read-only testnet session/);
     assert.throws(() => challenge.missions.start({ primary: { config: readerConfig('/unused') } }, { id }), /running private/);
     const mainnet = { primary: { config: { networkId: 0, bootstrap: Buffer.from(BETA_BOOTSTRAP, 'hex') } } };
     assert.throws(() => challenge.missions.start(mainnet, { id }), /running private/);
