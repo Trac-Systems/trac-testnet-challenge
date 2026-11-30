@@ -4,10 +4,17 @@
   "name": "Trac Testnet Challenge",
   "version": "0.2.0",
   "description": "Use test TNK on the public MSB testnet and run checks on a private network.",
+  "publisher": {
+    "name": "Trac Systems"
+  },
+  "homepage": "https://github.com/Trac-Systems/trac-testnet-challenge",
+  "license": "MIT",
   "toolPrefix": "challenge",
   "source": {
-    "type": "local",
-    "path": "/Applications/MAMP/htdocs/msb-beta-challenge"
+    "type": "github",
+    "repo": "Trac-Systems/trac-testnet-challenge",
+    "tag": "v0.2.0",
+    "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {
     "node": ">=22.13.0",
