@@ -4,8 +4,8 @@ import { Challenge } from '../src/challenge.mjs';
 import { Missions } from '../src/missions.mjs';
 import { nodeStatus, setValidator, validatorStatus, walletStatus } from '../src/node.mjs';
 import { PrivateNetwork } from '../src/private-network.mjs';
-import { amountInUnits, assertPrivate, BETA_BOOTSTRAP, BETA_CHANNEL, HOST, networkMode, privateConfig,
-  PRIVATE_NETWORK_ID, readerConfig, READER_LIMIT_MS, waitFor } from '../src/rails.mjs';
+import { amountInUnits, assertPrivate, assertTestnetWriter, BETA_BOOTSTRAP, BETA_CHANNEL, HOST, networkMode, privateConfig,
+  PRIVATE_NETWORK_ID, readerConfig, READER_LIMIT_MS, testnetConfig, waitFor } from '../src/rails.mjs';
 import { lockPayload, transfer } from '../src/transactions.mjs';
 import { scratchDirectory } from './helpers.mjs';
 
@@ -13,7 +13,7 @@ const privateIdentity = {
   bootstrap: Buffer.alloc(32, 8), channel: 'f'.repeat(32), dhtBootstrap: [HOST + ':40000'],
 };
 
-test('network configs pin the public beta reader and require loopback for private signing', () => {
+test('network configs pin the public beta sessions and require loopback for private signing', () => {
   assert.throws(() => networkMode('mainnet'), /Mainnet is refused/);
   const reader = readerConfig('/unused');
   assert.equal(reader.bootstrap.toString('hex'), BETA_BOOTSTRAP);
@@ -22,22 +22,39 @@ test('network configs pin the public beta reader and require loopback for privat
   assert.equal(reader.enableRoleRequester, false);
   assert.equal(READER_LIMIT_MS, 600_000);
   assert.throws(() => assertPrivate({ config: reader }), /only on a running private/);
+  const wallet = { address: 'test-wallet' };
+  const writer = testnetConfig('/unused');
+  assert.doesNotThrow(() => assertTestnetWriter({ config: writer, wallet }));
+  assert.equal(writer.networkId, reader.networkId);
+  assert.equal(writer.enableRoleRequester, false);
+  assert.equal(writer.disableRateLimit, false);
+  assert.ok(Number.isFinite(writer.maxServerConnections));
+  assert.throws(() => assertTestnetWriter({ config: reader, wallet }), /wallet-backed public testnet/);
+  assert.throws(() => assertTestnetWriter({ config: writer }), /wallet-backed public testnet/);
+  assert.throws(() => assertTestnetWriter({ config: { ...writer }, wallet }), /wallet-backed public testnet/);
+  assert.throws(() => assertPrivate({ config: writer }), /only on a running private/);
+  writer.channel[0] ^= 1;
+  assert.throws(() => assertTestnetWriter({ config: writer, wallet }), /wallet-backed public testnet/);
   assert.throws(() => privateConfig('/unused', { ...privateIdentity, dhtBootstrap: ['192.0.2.1:40000'] }, 6000), /loopback/);
   assert.throws(() => privateConfig('/unused', { ...privateIdentity, dhtBootstrap: [HOST + ':99000'] }, 6000), /loopback/);
   assert.throws(() => privateConfig('/unused', { ...privateIdentity, bootstrap: Buffer.from(BETA_BOOTSTRAP, 'hex') }, 6000), /fresh bootstrap/);
   const config = privateConfig('/unused', privateIdentity, 6000);
   assert.equal(config.networkId, PRIVATE_NETWORK_ID);
   assert.doesNotThrow(() => assertPrivate({ config }));
+  assert.throws(() => assertTestnetWriter({ config, wallet }), /wallet-backed public testnet/);
   config.channel[0] ^= 1;
   assert.throws(() => assertPrivate({ config }), /only on a running private/);
 });
 
 test('reader control refuses every private write entry point', async t => {
   const challenge = new Challenge(await scratchDirectory(t), 'testnet');
-  for (const name of ['transfer', 'htlc_lock', 'htlc_claim', 'htlc_refund', 'validator_join',
-    'validator_leave', 'validator_request_whitelist', 'request_whitelist', 'become_validator', 'unstake',
-    'network_up', 'network_down', 'autopilot', 'performance_run', 'repro']) {
+  for (const name of ['htlc_lock', 'htlc_claim', 'htlc_refund', 'network_up', 'network_down',
+    'autopilot', 'performance_run', 'repro', 'mission_write']) {
     await assert.rejects(challenge.call(name), /only on a private Challenge network/, name);
+  }
+  for (const name of ['transfer', 'validator_join', 'validator_leave', 'validator_request_whitelist',
+    'request_whitelist', 'become_validator', 'unstake', 'testnet_quote']) {
+    await assert.rejects(challenge.call(name), /wallet-backed public testnet session/, name);
   }
   await assert.rejects(challenge.call('mission_run', { id: 'transfers' }), /only on a private Challenge network/);
   await assert.rejects(challenge.call('mission_run', { id: 'performance-load' }), /only on a private Challenge network/);

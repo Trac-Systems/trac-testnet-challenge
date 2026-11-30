@@ -6,22 +6,23 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { callControl, logPath, serve, waitForControl } from '../src/control.mjs';
 import { runMcp } from '../src/mcp.mjs';
-import { networkMode } from '../src/rails.mjs';
+import { amountInUnits, networkMode, tnk } from '../src/rails.mjs';
 import { controlPath, dataPath } from '../src/storage.mjs';
 import { WalletStore } from '../src/wallet.mjs';
 
 const usage = `Trac Testnet Challenge
-  challenge start [--foreground] [--network private|testnet] [--data DIRECTORY]
+  challenge start [--foreground] [--network private|testnet] [--data DIRECTORY] [--read-only | --tnk-budget AMOUNT]
   challenge stop | status --json | logs | mcp | console
   challenge wallet create | import PATH | show
   challenge network up [PEER_COUNT] | down | status
-  challenge validator status | request-whitelist | join [PEER] | leave [PEER]
+  challenge validator status | request-whitelist | check-whitelist | join [PEER] | leave [PEER]
   challenge mission list | run ID [JSON_OPTIONS] [--long] | stop | autopilot [JSON_OPTIONS] [--long]
   challenge mission write ID PATH | show ID | delete ID | settings [JSON_OPTIONS]
   challenge performance run [JSON_OPTIONS] [--long] | results [RUN_ID]
   challenge findings list | create JSON | show FINGERPRINT | repro FINGERPRINT
   challenge findings file FINGERPRINT [--confirm] | report-private FINGERPRINT [--confirm]
-  challenge transfer TO AMOUNT
+  challenge transfer TO AMOUNT [--confirm-tnk TOTAL]
+  Testnet validator join and leave also take --confirm-tnk TOTAL.
   challenge htlc lock|claim|refund JSON
   challenge call TOOL [JSON]`;
 
@@ -30,11 +31,11 @@ function parseOptions(input) {
   const options = {};
   for (let i = 0; i < input.length; i++) {
     const arg = input[i];
-    if (arg === '--data' || arg === '--network') {
+    if (['--data', '--network', '--tnk-budget', '--confirm-tnk'].includes(arg)) {
       const value = input[++i];
       if (!value || value.startsWith('--')) throw new Error('Enter a value after ' + arg + '.');
       options[arg.slice(2)] = value;
-    } else if (['--foreground', '--json', '--confirm', '--long'].includes(arg)) {
+    } else if (['--foreground', '--json', '--confirm', '--long', '--read-only'].includes(arg)) {
       options[arg.slice(2)] = true;
     } else {
       positional.push(arg);
@@ -67,20 +68,31 @@ async function status(call) {
   }
 }
 
-async function start(data, mode, foreground, call) {
-  if (foreground) {
+async function start(data, mode, options, call) {
+  const readOnly = options['read-only'] === true;
+  const requestedBudget = options['tnk-budget'];
+  if ((readOnly || requestedBudget !== undefined) && mode !== 'testnet') throw new Error('These options require --network testnet.');
+  if (readOnly && requestedBudget !== undefined) throw new Error('A TNK budget requires a wallet-backed session.');
+  const tnkBudget = requestedBudget === undefined ? undefined : tnk(amountInUnits(requestedBudget, { allowZero: true }));
+  if (options.foreground) {
     quietUpstream();
-    const daemon = await serve(data, mode);
+    const daemon = await serve(data, mode, { readOnly, tnkBudget });
     await daemon.done;
     return;
   }
   const current = await status(call);
   if (current.running) {
     if (current.mode !== mode) throw new Error('Stop the running Challenge before switching networks.');
+    if (mode === 'testnet' && (readOnly && current.testnetSession !== 'reader' ||
+        !readOnly && current.testnetSession === 'reader' && current.wallet.address ||
+        tnkBudget !== undefined && tnkBudget !== current.spending?.cap)) {
+      throw new Error('Stop the running Challenge before changing its testnet session or TNK budget.');
+    }
     return current;
   }
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'start', '--foreground',
-    '--data', data, '--network', mode], { detached: true, stdio: 'ignore' });
+    '--data', data, '--network', mode, ...(readOnly ? ['--read-only'] : []),
+    ...(tnkBudget === undefined ? [] : ['--tnk-budget', tnkBudget])], { detached: true, stdio: 'ignore' });
   await new Promise((resolve, reject) => {
     child.once('spawn', resolve);
     child.once('error', reject);
@@ -114,7 +126,7 @@ async function command(input) {
   const data = await dataPath(options.data);
   const call = (name, args) => callControl(data, name, args);
 
-  if (group === 'start') return start(data, mode, options.foreground, call);
+  if (group === 'start') return start(data, mode, options, call);
   if (group === 'stop') return stop(data, call);
   if (group === 'status') return status(call);
   if (group === 'logs') {
@@ -163,9 +175,9 @@ async function command(input) {
   if (group === 'network' && ['up', 'down', 'status'].includes(action)) {
     return call('network_' + action, { peers: arg === undefined ? undefined : Number(arg) });
   }
-  if (group === 'validator' && ['status', 'join', 'leave', 'request-whitelist'].includes(action)) {
-    return call('validator_' + (action === 'request-whitelist' ? 'request_whitelist' : action),
-      { peer: arg === undefined ? undefined : Number(arg) });
+  if (group === 'validator' && ['status', 'join', 'leave', 'request-whitelist', 'check-whitelist'].includes(action)) {
+    const name = action === 'check-whitelist' ? 'check_whitelist' : 'validator_' + action.replace('-', '_');
+    return call(name, { peer: arg === undefined ? undefined : Number(arg), confirmTnk: options['confirm-tnk'] });
   }
   if (group === 'mission') {
     if (action === 'list') return call('mission_list');
@@ -193,7 +205,7 @@ async function command(input) {
     const { confirmed, ...args } = json(arg);
     return call(unprefixedTool(action), args);
   }
-  if (group === 'transfer') return call('transfer', { to: action, amount: arg });
+  if (group === 'transfer') return call('transfer', { to: action, amount: arg, confirmTnk: options['confirm-tnk'] });
   if (group === 'htlc' && ['lock', 'claim', 'refund'].includes(action)) return call('htlc_' + action, json(arg));
   throw new Error('Unknown Challenge command. Run challenge --help.');
 }

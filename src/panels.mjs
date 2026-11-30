@@ -1,11 +1,12 @@
 import { amountInUnits, tnk } from './rails.mjs';
 import { maxMissionSeconds, missionFocus, testAreas, testnetFaucet } from './mission-options.mjs';
 import { performanceArea, performanceCapacity } from './performance-options.mjs';
+import { testnetFee, testnetJoinCost, testnetStake } from './testnet-writes.mjs';
 
 const item = (label, value, extra = {}) => ({ label, value: value ?? '—', ...extra });
 const validatorCost = amountInUnits('0.33');
 
-function validatorPanel(validator, wallet, network) {
+function validatorPanel(validator, wallet, node, spending) {
   const labels = {
     none: 'Not whitelisted', requested: 'Whitelist requested', whitelisted: 'Whitelisted',
     validator: 'Validator', indexer: 'Indexer',
@@ -15,14 +16,28 @@ function validatorPanel(validator, wallet, network) {
       ...(!wallet.address && { disabled: 'Create or import a Challenge wallet first.' }) },
     requested: { label: 'Check again', tool: 'challenge_check_whitelist' },
     whitelisted: { label: 'Become a validator', tool: 'challenge_become_validator',
-      money: { value: '0.33', unit: 'TNK', text: 'Stake 0.30 TNK and pay a 0.03 TNK network fee.' },
+      money: { value: testnetJoinCost, unit: 'TNK', text: 'Stake ' + testnetStake + ' TNK and pay a ' + testnetFee + ' TNK network fee.' },
       ...(amountInUnits(wallet.balance ?? '0', { allowZero: true }) < validatorCost && { disabled: 'You need at least 0.33 TNK.' }) },
     validator: { label: 'Stop validating', tool: 'challenge_unstake',
-      money: { value: '0.03', unit: 'TNK', text: 'Release your stake and pay a 0.03 TNK network fee.' } },
+      money: { value: testnetFee, unit: 'TNK', text: 'Release your stake and pay a ' + testnetFee + ' TNK network fee.' } },
   };
   const action = actions[validator.state];
-  if (action && network === 'testnet' && validator.state !== 'requested') {
-    action.disabled = 'This public beta session is read-only.';
+  if (action && node.network === 'testnet' && validator.state !== 'requested') {
+    if (node.testnetSession !== 'wallet') {
+      action.disabled = 'This public beta session is read-only.';
+    } else if (action.money) {
+      action.args = { confirmTnk: action.money.value };
+      const receipt = spending?.transactions?.[action.tool.slice('challenge_'.length)];
+      const fee = amountInUnits(testnetFee);
+      const remaining = amountInUnits(spending?.remaining ?? '0', { allowZero: true });
+      if (spending?.busy) action.disabled = 'A public testnet write is in progress.';
+      else if (receipt?.status === 'pending') action.disabled = 'Waiting for signed confirmation of the previous transaction.';
+      else if (validator.state === 'validator' && amountInUnits(wallet.balance ?? '0', { allowZero: true }) < fee) {
+        action.disabled = 'You need at least ' + testnetFee + ' TNK for the network fee.';
+      } else if (!action.disabled && remaining < (validator.state === 'whitelisted' ? validatorCost + fee : fee)) {
+        action.disabled = 'The remaining testnet TNK budget is too low.';
+      }
+    }
   }
   return { state: validator.state, label: labels[validator.state], facts: [item('Stake', validator.stake + ' TNK')],
     ...(action && { action: { args: {}, primary: true, ...action } }) };
@@ -42,7 +57,7 @@ function depositPanel(wallet) {
   };
 }
 
-export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active, autopilot, automaticIssues, autopilotBudget }) {
+export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active, autopilot, automaticIssues, autopilotBudget, spending }) {
   const online = Boolean(node.rpc);
   const checks = testAreas.map(([id, label]) => {
     const entries = missions.filter(mission => mission.area === id);
@@ -76,6 +91,10 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
   };
   const nodeItems = [item('Network', node.network), item('Peers', node.peers), item('Epoch', node.epoch),
     item('Confirmed length', node.signed), item('MSB', '0.3.0-beta.5')];
+  const sessionItems = node.network === 'testnet' ? [
+    item('Session', node.testnetSession === 'wallet' ? 'Wallet' : 'Read-only'),
+    ...(spending ? [item('Local writer', spending.localWriter ? 'Active' : 'Inactive')] : []),
+  ] : [];
   const readerItems = node.reader ? [
     item('First confirmed length', node.reader.firstConfirmedLength),
     item('Confirmed length advanced', node.reader.confirmedLengthAdvanced ? 'Yes' : 'Waiting'),
@@ -96,16 +115,17 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
   return {
     node: { lead: nodeLead, items: nodeItems, more: { tab: 'node', label: 'Node details' } },
     nodeDetail: { lead: nodeLead, items: [...nodeItems, item('RPC', node.rpc, { mono: true }),
-      item('Unconfirmed length', node.unsigned), ...readerItems] },
+      item('Unconfirmed length', node.unsigned), ...sessionItems, ...readerItems] },
     // Testers hold test TNK in their TAP Wallet (from the faucet); the public testnet Lab shows where to send it.
     // Off the testnet (private networks use private Lab coins) there is nothing to deposit, so the box is absent.
     ...(node.network === 'testnet' && { deposit: depositPanel(wallet) }),
     wallet: { lead: { value: wallet.balance ?? '—', unit: 'TNK' },
-      items: [item('Address', wallet.address, { mono: true, copy: Boolean(wallet.address), short: true })],
+      items: [item('Address', wallet.address, { mono: true, copy: Boolean(wallet.address), short: true }),
+        ...(spending ? [item('Testnet TNK budget remaining', spending.remaining + ' / ' + spending.cap + ' TNK')] : [])],
       ...(node.network === 'testnet' && { link: { label: 'Get test TNK', href: testnetFaucet, primary: true } }) },
-    validator: validatorPanel(validator, wallet, node.network),
+    validator: validatorPanel(validator, wallet, node, spending),
     checks: { items: checks },
-    autopilot: {
+    ...(node.network === 'private' && { autopilot: {
       layout: 'row',
       // While a run is active the form shows its progress and a Stop button instead of a second Run.
       fields: active ? [] : [
@@ -122,7 +142,7 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
         value: Math.max(0, Math.min(active.seconds, Math.floor((Date.now() - Date.parse(active.startedAt)) / 1000))) + ' s',
         caption: active.seconds + ' s budget', ratio: Math.max(0, Math.min(1, (Date.now() - Date.parse(active.startedAt)) / (active.seconds * 1000))),
       } }),
-    },
+    } }),
     private: { lead: { value: privateNetwork.running ? 'Running' : 'Not started' }, items: [item('Nodes', privateNetwork.nodes)] },
     missionProgress: { items: [...autopilotItems, ...(automaticIssues ? [
       item('Automatic issue usage today', automaticIssues.used + ' / ' + automaticIssues.limit),

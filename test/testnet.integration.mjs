@@ -22,8 +22,9 @@ test('opt-in public beta reader confirms growing signed state and serves loopbac
   const client = new Client({ name: 'beta-reader-check', version: '1.0.0' });
   const transport = new StdioClientTransport({ command: process.execPath, args: [cliPath, 'mcp', '--data', data], stderr: 'ignore' });
   try {
-    const status = JSON.parse(await cli(data, 'start', '--network', 'testnet'));
+    const status = JSON.parse(await cli(data, 'start', '--network', 'testnet', '--read-only'));
     assert.equal(status.mode, 'testnet');
+    assert.equal(status.testnetSession, 'reader');
     assert.equal(status.wallet.address, undefined);
     await client.connect(transport, { timeout: 5_000 });
     let node;

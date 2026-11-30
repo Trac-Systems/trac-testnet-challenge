@@ -5,11 +5,12 @@ import { checkEndpoints } from './endpoints.mjs';
 import { Findings } from './findings.mjs';
 import { Missions } from './missions.mjs';
 import { testnetFaucet } from './mission-options.mjs';
-import { nodeStatus, startBetaReader, validatorStatus, walletStatus } from './node.mjs';
+import { nodeStatus, startBetaReader, startBetaWallet, validatorStatus, walletStatus } from './node.mjs';
 import { panels } from './panels.mjs';
 import { PrivateNetwork } from './private-network.mjs';
 import { networkMode } from './rails.mjs';
 import { readJson, writeJson } from './storage.mjs';
+import { TestnetWrites } from './testnet-writes.mjs';
 import { htlc, transfer } from './transactions.mjs';
 import { WalletStore } from './wallet.mjs';
 
@@ -17,7 +18,8 @@ export class Challenge {
   #tail = Promise.resolve();
   #closing = false;
 
-  constructor(data, mode, { gh, issueClient, log = () => {} } = {}) {
+  constructor(data, mode, { gh, issueClient, log = () => {}, readOnly = false, tnkBudget,
+    openTestnetWallet = startBetaWallet, assertTestnetNetwork } = {}) {
     this.data = data;
     this.mode = networkMode(mode);
     this.log = log;
@@ -26,29 +28,49 @@ export class Challenge {
     this.findings = new Findings(data, gh, issueClient);
     this.missions = new Missions(data, this.findings, log);
     this.whitelistQueue = join(data, 'whitelist-requests.json');
+    this.testnetWhitelist = join(data, 'testnet-whitelist-request.json');
     this.network = null;
-    this.reader = null;
+    this.testnet = null;
+    this.writes = null;
+    this.readOnly = readOnly;
+    this.tnkBudget = tnkBudget;
+    this.openTestnetWallet = openTestnetWallet;
+    this.assertTestnetNetwork = assertTestnetNetwork;
   }
 
-  get localNode() { return this.network?.primary ?? this.reader?.node; }
+  get localNode() { return this.network?.primary ?? this.testnet?.node; }
 
-  get rpc() { return this.network?.rpc ?? this.reader?.rpc; }
+  get rpc() { return this.network?.rpc ?? this.testnet?.rpc; }
 
-  async start() {
+  async start({ onReader = () => {} } = {}) {
     await this.missions.load();
     await this.findings.recoverAutomatic();
     const exists = await access(this.walletStore.path).then(() => true, error => {
       if (error.code === 'ENOENT') return false;
       throw error;
     });
-    if (exists) this.address = (await this.walletStore.load()).address;
-    if (this.mode === 'testnet') this.reader = await startBetaReader(this.data);
+    const wallet = exists ? await this.walletStore.load() : null;
+    this.address = wallet?.address;
+    if (this.mode !== 'testnet') return;
+    if (!wallet || this.readOnly) {
+      if (this.tnkBudget !== undefined) throw new Error('A TNK budget requires a wallet-backed public testnet session.');
+      this.testnetSession = 'reader';
+      onReader();
+      this.testnet = await startBetaReader(this.data);
+      return;
+    }
+    this.testnet = await this.openTestnetWallet(this.data, wallet);
+    const writes = new TestnetWrites(this.data, this.localNode, { assertNetwork: this.assertTestnetNetwork });
+    await writes.open(this.tnkBudget);
+    this.writes = writes;
+    this.testnetSession = 'wallet';
   }
 
   async status() {
-    const [node, wallet, validator, findings, issueUsage] = await Promise.all([
-      nodeStatus(this.localNode, this.mode, this.rpc), walletStatus(this.localNode, this.address),
+    const [node, wallet, validator, findings, issueUsage, spending] = await Promise.all([
+      this.#nodeStatus(), walletStatus(this.localNode, this.address),
       this.#validator(), this.findings.list(), this.findings.autoStatus(this.missions.settings.autoIssueDailyLimit),
+      this.writes?.status(),
     ]);
     const privateNetwork = this.#networkStatus();
     const active = this.missions.status();
@@ -56,10 +78,16 @@ export class Challenge {
     const autopilot = this.missions.autopilotStatus();
     const automaticIssues = { ...issueUsage, last: findings.find(finding => finding.automatic)?.automatic ?? null };
     return { running: !this.#closing, startedAt: this.startedAt, mode: this.mode, msb: '0.3.0-beta.5',
-      ...node, wallet, validator, privateNetwork, active, autopilot, automaticIssues, missionSettings: this.missions.settings,
+      ...node, wallet, validator, ...(spending && { spending }), privateNetwork, active, autopilot, automaticIssues,
+      missionSettings: this.missions.settings,
       panels: panels({ node, wallet, validator, privateNetwork, missions: missionList, results: this.missions.results,
-        findings, active, autopilot, automaticIssues, autopilotBudget: this.missions.autopilotBudget() }),
+        findings, active, autopilot, automaticIssues, autopilotBudget: this.missions.autopilotBudget(), spending }),
     };
+  }
+
+  async #nodeStatus() {
+    const node = await nodeStatus(this.localNode, this.mode, this.rpc);
+    return this.mode === 'testnet' ? { ...node, testnetSession: this.testnetSession } : node;
   }
 
   async #validator() {
@@ -67,6 +95,10 @@ export class Challenge {
     if (state.state === 'none' && this.address && this.mode === 'private') {
       const queue = await readJson(this.whitelistQueue, []);
       if (queue.some(item => item.address === this.address)) return { ...state, state: 'requested' };
+    }
+    if (state.state === 'none' && this.address && this.mode === 'testnet') {
+      const request = await readJson(this.testnetWhitelist);
+      if (request?.address === this.address) return { ...state, state: 'requested' };
     }
     return state;
   }
@@ -133,6 +165,23 @@ export class Challenge {
     return request;
   }
 
+  #publicWrites() {
+    if (!this.writes) throw new Error('Start a wallet-backed public testnet session before using test TNK.');
+    return this.writes;
+  }
+
+  async #requestTestnetWhitelist() {
+    this.#publicWrites();
+    const { state } = await this.#validator();
+    if (state !== 'none' && state !== 'requested') return { address: this.address, state, message: 'This wallet is already whitelisted.' };
+    let request = await readJson(this.testnetWhitelist);
+    if (request?.address !== this.address) {
+      request = { address: this.address, requestedAt: new Date().toISOString(), network: 'testnet' };
+      await writeJson(this.testnetWhitelist, request);
+    }
+    return { ...request, state: 'requested', message: 'Request saved locally. Give the address to the testnet whitelist operator.' };
+  }
+
   async #changeValidator(args, joinRole) {
     const network = this.#private();
     const peer = network.peer(args.peer);
@@ -156,7 +205,7 @@ export class Challenge {
       case 'faucet_link':
         return this.mode === 'testnet' ? { available: true, url: testnetFaucet }
           : { available: false, message: 'The private admin funds Challenge wallets.' };
-      case 'node_status': return nodeStatus(this.localNode, this.mode, this.rpc);
+      case 'node_status': return this.#nodeStatus();
       case 'epochs':
         if (!this.localNode) throw new Error('Start a Challenge node first.');
         return { epoch: await this.localNode.getCurrentEpoch(), consensus: await this.localNode.getConsensusConfig() };
@@ -166,12 +215,17 @@ export class Challenge {
       case 'validator_status': return this.#validator();
       case 'check_whitelist': return this.#validator();
       case 'request_whitelist':
-      case 'validator_request_whitelist': return this.#mutate(() => this.#requestWhitelist());
+      case 'validator_request_whitelist': return this.#mutate(() =>
+        this.mode === 'testnet' ? this.#requestTestnetWhitelist() : this.#requestWhitelist());
       case 'become_validator':
-      case 'validator_join': return this.#mutate(() => this.#changeValidator(args, true));
+      case 'validator_join': return this.mode === 'testnet' ? this.#publicWrites().submit('become_validator', args)
+        : this.#mutate(() => this.#changeValidator(args, true));
       case 'unstake':
-      case 'validator_leave': return this.#mutate(() => this.#changeValidator(args, false));
-      case 'transfer': return this.#mutate(() => transfer(this.#private(), args));
+      case 'validator_leave': return this.mode === 'testnet' ? this.#publicWrites().submit('unstake', args)
+        : this.#mutate(() => this.#changeValidator(args, false));
+      case 'transfer': return this.mode === 'testnet' ? this.#publicWrites().submit('transfer', args)
+        : this.#mutate(() => transfer(this.#private(), args));
+      case 'testnet_quote': return this.#publicWrites().quote(args.action, args);
       case 'htlc_lock':
       case 'htlc_claim':
       case 'htlc_refund': return this.#mutate(() => htlc(this.#private(), name.slice(5), args));
@@ -182,8 +236,10 @@ export class Challenge {
       case 'mission_list': return { missions: this.missions.list(), results: this.missions.results.map(({ plugin, ...result }) =>
         ({ ...result, ...(plugin && { plugin: { sha256: plugin.sha256 } }) })), autopilot: this.missions.autopilotStatus() };
       case 'mission_show': return { ...this.missions.show(args.id), autopilot: this.missions.autopilotStatus() };
-      case 'mission_write': return this.#exclusive(async () =>
-        ({ ...await this.missions.write(args.id, args.source), autopilot: this.missions.autopilotStatus() }));
+      case 'mission_write': return this.#exclusive(async () => {
+        this.#private(false);
+        return { ...await this.missions.write(args.id, args.source), autopilot: this.missions.autopilotStatus() };
+      });
       case 'mission_delete': return this.#exclusive(() => this.missions.plugins.delete(args.id));
       case 'mission_settings':
         return Object.keys(args).length ? this.#exclusive(() => this.missions.saveSettings(args)) : this.missions.settings;
@@ -223,9 +279,14 @@ export class Challenge {
     await this.#exclusive(async () => {
       try {
         if (this.mode === 'private') await this.#down();
-        else await this.reader?.close();
+        else {
+          const drainingWrites = this.writes?.close();
+          try { await this.testnet?.close(); }
+          finally { await drainingWrites; }
+        }
       } finally {
-        this.reader = null;
+        this.testnet = null;
+        this.writes = null;
         await this.findings.close();
       }
     });

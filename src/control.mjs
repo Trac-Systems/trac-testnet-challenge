@@ -71,7 +71,7 @@ function authorized(req, token) {
   return got.length === token.length && timingSafeEqual(got, token);
 }
 
-export async function serve(data, mode, { gh, issueClient, installSignals = true, hardExit = code => process.exit(code) } = {}) {
+export async function serve(data, mode, { installSignals = true, hardExit = code => process.exit(code), ...options } = {}) {
   networkMode(mode);
   await privateDir(data);
   await claim(data);
@@ -81,7 +81,7 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
     pendingLog = pendingLog.then(() => appendFile(logPath(data), new Date().toISOString() + ' ' + message + '\n', { mode: 0o600 }))
       .catch(() => {});
   };
-  const challenge = new Challenge(data, mode, { gh, issueClient, log });
+  const challenge = new Challenge(data, mode, { ...options, log });
   const bearer = Buffer.from('Bearer ' + token);
   const lifecycle = new AbortController();
   let closing;
@@ -105,6 +105,7 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
   });
   server.headersTimeout = 5_000;
   server.requestTimeout = 10_000;
+  if (mode === 'testnet') server.maxConnections = 32;
 
   async function cleanup() {
     lifecycle.abort();
@@ -141,7 +142,10 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
   }
 
   const startup = (async () => {
-    await challenge.start();
+    await challenge.start({ onReader() {
+      readerTimer = setTimeout(stop, READER_LIMIT_MS - 5_000);
+      stopTimeout = setTimeout(() => hardExit(1), READER_LIMIT_MS);
+    } });
     lifecycle.signal.throwIfAborted();
     const listening = once(server, 'listening');
     server.listen(0, HOST);
@@ -164,11 +168,6 @@ export async function serve(data, mode, { gh, issueClient, installSignals = true
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
   }
-  if (mode === 'testnet') {
-    readerTimer = setTimeout(stop, READER_LIMIT_MS - 5_000);
-    stopTimeout = setTimeout(() => hardExit(1), READER_LIMIT_MS);
-  }
-
   try {
     const port = await startup;
     return { port, done, close: stop };

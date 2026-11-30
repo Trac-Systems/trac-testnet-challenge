@@ -47,6 +47,11 @@ test('MCP exposes Challenge tools with schemas and keeps submission confirmation
   const performance = tools.find(tool => tool.name === 'challenge_performance_run');
   assert.deepEqual(performance.inputSchema.properties.long, { type: 'boolean' });
   assert.ok(tools.find(tool => tool.name === 'challenge_performance_results').annotations.readOnlyHint);
+  assert.ok(tools.find(tool => tool.name === 'challenge_testnet_quote').annotations.readOnlyHint);
+  for (const name of ['transfer', 'become_validator', 'unstake', 'validator_join', 'validator_leave']) {
+    const tool = tools.find(tool => tool.name === 'challenge_' + name);
+    assert.equal(tool.inputSchema.properties.confirmTnk.type, 'string');
+  }
   assert.deepEqual(JSON.parse((await client.callTool({ name: 'challenge_status' })).content[0].text), { running: true });
   const invalid = await client.callTool({ name: 'challenge_finding_file', arguments: { fingerprint: '1'.repeat(64), confirmed: true } });
   assert.equal(invalid.isError, true);
@@ -75,7 +80,7 @@ test('checks and form panels use Hub API data shapes', () => {
   assert.deepEqual([value.autopilot.submit.money.field, value.autopilot.submit.money.unit], ['tnk', 'TNK']);
 });
 
-test('validator actions match each role and public beta stays read-only', () => {
+test('validator actions use signed roles, balances and the public testnet spending budget', () => {
   const input = { node: { network: 'private' }, wallet: { address: 'wallet', balance: '0.32' },
     privateNetwork: {}, missions: [], findings: [], results: [] };
   const display = (state, network = 'private') =>
@@ -91,6 +96,19 @@ test('validator actions match each role and public beta stays read-only', () => 
   const reader = display('none', 'testnet');
   assert.equal(reader.wallet.link.href, 'https://faucet.trac.network');
   assert.match(reader.validator.action.disabled, /read-only/);
+  assert.equal(reader.autopilot, undefined);
+  const writer = (state, balance, remaining = '1') => panels({
+    ...input, node: { network: 'testnet', testnetSession: 'wallet' }, wallet: { address: 'wallet', balance },
+    spending: { cap: '1', remaining, transactions: {} }, validator: { state, stake: '0' },
+  }).validator.action;
+  assert.equal(writer('none', '0').disabled, undefined);
+  assert.equal(writer('requested', '0').tool, 'challenge_check_whitelist');
+  assert.deepEqual(writer('whitelisted', '0.33').args, { confirmTnk: '0.33' });
+  assert.equal(writer('whitelisted', '0.33').money.value, '0.33');
+  assert.match(writer('whitelisted', '0.33', '0.35').disabled, /budget/);
+  assert.equal(writer('validator', '0.03').money.value, '0.03');
+  assert.deepEqual(writer('validator', '0.03').args, { confirmTnk: '0.03' });
+  assert.match(writer('validator', '0.029999999999999999').disabled, /0\.03 TNK/);
 });
 
 test('the public testnet Lab shows a deposit box with the full address for TAP Wallet transfers', async () => {
@@ -113,6 +131,9 @@ test('the public testnet Lab shows a deposit box with the full address for TAP W
   for (const file of ['../agenthub.json', '../hub/manifest.json']) {
     const manifest = JSON.parse(await readFile(new URL(file, import.meta.url), 'utf8'));
     assert.deepEqual(manifest.panels[0], { type: 'kv', title: 'Deposit TNK', wide: true, source: { status: 'panels.deposit' } }, file);
+    for (const tool of ['transfer', 'become_validator', 'unstake', 'validator_join', 'validator_leave']) {
+      assert.ok(manifest.permissions.moneyTools.includes(tool), file + ' ' + tool);
+    }
   }
 });
 
@@ -141,6 +162,8 @@ test('offline CLI publishes JSON status and refuses mainnet', async t => {
   const data = await scratchDirectory(t);
   assert.deepEqual(JSON.parse(await cli(data, 'status', '--json')), { running: false });
   await assert.rejects(cli(data, 'start', '--network', 'mainnet'), /Mainnet is refused/);
+  await assert.rejects(cli(data, 'start', '--network', 'private', '--read-only'), /require --network testnet/);
+  await assert.rejects(cli(data, 'start', '--network', 'testnet', '--read-only', '--tnk-budget', '1'), /wallet-backed session/);
 });
 
 test('a running autopilot shows its progress and Stop; an unstarted private node says Not started', () => {

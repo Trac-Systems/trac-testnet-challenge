@@ -11,6 +11,7 @@ const performanceOptions = { long: boolean, p95Ms: integer, errorPercent: { type
 const timeOptions = { seconds: integer, minutes: { type: 'number' }, tnk: string };
 const missionOptions = { ...timeOptions, writesPerSecond: integer, ...performanceOptions };
 const notices = { read: { readOnlyHint: true }, local: { openWorldHint: false } };
+const testnetConsent = { confirmTnk: { type: 'string', description: 'Exact user-approved total TNK from challenge_testnet_quote.' }, previousTx: hash };
 const toolPrefix = 'challenge_';
 const specs = [
   ['status', 'Read the Challenge status.', {}, [], 'read'],
@@ -18,14 +19,17 @@ const specs = [
   ['faucet_link', 'Check how this Challenge session is funded.', {}, [], 'read'],
   ['node_status', 'Read MSB replication and node status.', {}, [], 'read'],
   ['validator_status', 'Read the wallet’s validator role.', {}, [], 'read'],
-  ['validator_request_whitelist', 'Queue a whitelist request on the private network.', {}, [], 'local'],
-  ['validator_join', 'Join as a validator on the private network.', { peer: integer }, [], 'local'],
-  ['validator_leave', 'Leave the validator role on the private network.', { peer: integer }, [], 'local'],
-  ['request_whitelist', 'Queue a whitelist request on the private network.', {}, [], 'local'],
+  ['validator_request_whitelist', 'Save the wallet address for whitelist approval.', {}, [], 'local'],
+  ['validator_join', 'Join as a validator. Public testnet stake and fee require an exact TNK confirmation.', { peer: integer, ...testnetConsent }, []],
+  ['validator_leave', 'Leave the validator role. The public testnet fee requires an exact TNK confirmation.', { peer: integer, ...testnetConsent }, []],
+  ['request_whitelist', 'Save the wallet address for whitelist approval.', {}, [], 'local'],
   ['check_whitelist', 'Check the wallet’s whitelist status.', {}, [], 'read'],
-  ['become_validator', 'Join as a validator on the private network.', {}, [], 'local'],
-  ['unstake', 'Leave the validator role on the private network.', {}, [], 'local'],
-  ['transfer', 'Transfer private TNK and wait for signed confirmation.', { from: integer, to: string, amount: string }, ['to', 'amount'], 'local'],
+  ['testnet_quote', 'Read the total TNK debit, fees and stake before asking the user to confirm a testnet write.',
+    { action: { type: 'string', pattern: '^(transfer|become_validator|unstake)$' }, to: string, amount: string }, ['action'], 'read'],
+  ['become_validator', 'Join as a validator. Public testnet stake and fee require an exact TNK confirmation.', testnetConsent, []],
+  ['unstake', 'Leave the validator role. The public testnet fee requires an exact TNK confirmation.', testnetConsent, []],
+  ['transfer', 'Transfer TNK and wait for signed confirmation. Public testnet transfers require an exact TNK confirmation.',
+    { from: integer, to: string, amount: string, ...testnetConsent }, ['to', 'amount']],
   ['htlc_lock', 'Fund a private escrow until its refund epoch.', {
     from: integer, amount: string, claimAddress: string, refundAddress: string, hashLock: hash, refundEpoch: string,
   }, ['amount', 'claimAddress', 'hashLock', 'refundEpoch'], 'local'],

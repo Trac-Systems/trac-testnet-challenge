@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { callControl } from '../src/control.mjs';
-import { waitFor } from '../src/rails.mjs';
+import { callControl, serve } from '../src/control.mjs';
+import { startRpc } from '../src/node.mjs';
+import { openPrivateNode, PrivateNetwork } from '../src/private-network.mjs';
+import { assertPrivate, waitFor } from '../src/rails.mjs';
+import { transfer } from '../src/transactions.mjs';
+import { generateWallet, WalletStore } from '../src/wallet.mjs';
 import { cli, cliPath, scratchDirectory } from './helpers.mjs';
 
 const fromMsb = createRequire(import.meta.resolve('trac-msb/package.json'));
@@ -130,4 +134,133 @@ test('private feature tests check transfers, HTLCs, epochs, RPC, subnets and rep
   assert.deepEqual(await execute('status', '--json'), { running: false });
   assert.equal((await readdir(data)).some(file => file.startsWith('control.')), false);
   assert.match(await cli(data, 'logs'), /Private network stopped/);
+});
+
+test('wallet-backed testnet controls authorize spending and confirm writes on private loopback', { timeout: 120_000 }, async t => {
+  for (const level of ['log', 'info', 'debug', 'warn', 'error']) t.mock.method(console, level, () => {});
+  const fixtureData = await scratchDirectory(t);
+  const data = await scratchDirectory(t);
+  const fixture = new PrivateNetwork(fixtureData, await generateWallet(), { peers: 2, rpc: false });
+  const { address } = await new WalletStore(data).create();
+  const directory = join(data, 'loopback-wallet');
+  await mkdir(directory, { mode: 0o700 });
+  let daemon;
+  let node;
+  const options = {
+    installSignals: false,
+    assertTestnetNetwork: assertPrivate,
+    async openTestnetWallet(_data, wallet) {
+      node = await openPrivateNode(directory, fixture.identity, fixture.epochInterval, wallet);
+      try {
+        const rpc = await startRpc(node);
+        return { node, rpc, close: async () => {
+          try { await rpc.close(); } finally { await node.close(); }
+        } };
+      } catch (error) {
+        await node.close();
+        throw error;
+      }
+    },
+  };
+  const call = (name, args) => callControl(data, name, args);
+  const client = new Client({ name: 'testnet-controls-on-loopback', version: '1.0.0' });
+  const tool = async (name, args) => {
+    const result = await client.callTool({ name: 'challenge_' + name, arguments: args });
+    assert.equal(Boolean(result.isError), false, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  try {
+    await fixture.open();
+    await transfer(fixture, { to: address, amount: '2' });
+    daemon = await serve(data, 'testnet', { ...options, tnkBudget: '0.49' });
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [cliPath, 'mcp', '--data', data] }));
+
+    const status = await waitFor('confirmed loopback funding', async () => {
+      const result = await call('status');
+      return result.wallet.balance === '2' && result;
+    });
+    assert.equal(status.testnetSession, 'wallet');
+    assert.equal(status.spending.remaining, '0.49');
+    assert.equal(status.validator.state, 'none');
+    assert.equal(status.panels.deposit.items[0].value, address);
+    const rpcWrite = await fetch(status.rpc + '/v1/broadcast-transaction', { method: 'POST' });
+    assert.equal(rpcWrite.status, 403);
+    await rpcWrite.body.cancel();
+    for (const [name, args] of [
+      ['htlc_lock', {}], ['network_up', {}], ['performance_run', {}], ['autopilot', {}],
+      ['mission_run', { id: 'transfers' }], ['mission_write', {}], ['repro', {}],
+    ]) await assert.rejects(call(name, args), /only on a private Challenge network/, name);
+
+    const request = await tool('request_whitelist', {});
+    assert.equal(request.address, address);
+    assert.equal(request.network, 'testnet');
+    assert.deepEqual(await tool('request_whitelist', {}), request);
+    assert.equal((await tool('check_whitelist', {})).state, 'requested');
+    await assert.rejects(call('become_validator', { confirmTnk: '0.33' }), /whitelisted/);
+
+    const to = fixture.primary.wallet.address;
+    const quote = await tool('testnet_quote', { action: 'transfer', to, amount: '0.1' });
+    assert.deepEqual(quote, { action: 'transfer', to, amount: '0.1', self: false, fee: '0.03', total: '0.13', unit: 'TNK' });
+    assert.equal((await call('testnet_quote', { action: 'transfer', to: address, amount: '0.1' })).total, '0.03');
+    await assert.rejects(call('transfer', { to, amount: '0.1' }), /Confirm 0\.13 TNK/);
+    await assert.rejects(call('transfer', { to, amount: '0.1', confirmTnk: '0.1' }), /Confirm 0\.13 TNK/);
+    await assert.rejects(call('transfer', { from: 2, to, amount: '0.1', confirmTnk: '0.13' }), /your own Challenge wallet/);
+    await assert.rejects(call('transfer', { to, amount: '0.47', confirmTnk: '0.5' }), /budget is too low/);
+    assert.equal((await call('status')).spending.used, '0');
+
+    const sent = await tool('transfer', { to, amount: '0.1', confirmTnk: '0.13' });
+    const sentAt = performance.now();
+    assert.equal(sent.status, 'confirmed');
+    await fixture.confirmed(sent.tx);
+    assert.equal((await call('wallet')).balance, '1.87');
+    await fixture.whitelist(node);
+    const approved = await waitFor('signed whitelist approval', async () => {
+      const result = await call('status');
+      return result.validator.state === 'whitelisted' && result;
+    });
+    const joinAction = approved.panels.validator.action;
+    assert.equal(joinAction.money.value, '0.33');
+    assert.equal(joinAction.disabled, undefined);
+    await assert.rejects(call('become_validator', { confirmTnk: '0.3' }), /Confirm 0\.33 TNK/);
+    await assert.rejects(call('validator_join', { peer: 1, confirmTnk: '0.33' }), /your own Challenge wallet/);
+    await waitFor('the next submission slot', () => performance.now() - sentAt > 1_000);
+    const joined = await tool('become_validator', joinAction.args);
+    assert.equal(joined.status, 'confirmed');
+    assert.equal(joined.state, 'validator');
+    assert.equal(joined.stake, '0.3');
+    await fixture.confirmed(joined.tx);
+    await waitFor('local writer eligibility', () => node.state.isWritable());
+    const writerKey = node.state.writingKey.toString('hex');
+    assert.equal((await call('status')).spending.remaining, '0.03');
+    await assert.rejects(call('transfer', { to, amount: '0.01', confirmTnk: '0.04' }), /budget is too low/);
+
+    await daemon.close();
+    assert.equal(node.closed, true);
+    daemon = await serve(data, 'testnet', options);
+    assert.equal(node.state.writingKey.toString('hex'), writerKey);
+    const resumed = await waitFor('validator recovery', async () => {
+      const result = await call('status');
+      return result.validator.state === 'validator' && result.spending.localWriter && result;
+    });
+    assert.equal(resumed.spending.used, '0.46');
+    assert.equal(resumed.spending.transactions.become_validator.tx, joined.tx);
+    const leaveAction = resumed.panels.validator.action;
+    assert.equal(leaveAction.money.value, '0.03');
+    await assert.rejects(call('unstake'), /Confirm 0\.03 TNK/);
+    const unstaked = JSON.parse(await cli(data, 'validator', 'leave', '--confirm-tnk', leaveAction.args.confirmTnk));
+    assert.equal(unstaked.status, 'confirmed');
+    assert.equal(unstaked.state, 'whitelisted');
+    assert.equal(unstaked.stake, '0');
+    await fixture.confirmed(unstaked.tx);
+    await waitFor('local writer removal', () => !node.state.isWritable());
+    assert.equal((await call('wallet')).balance, '1.81');
+    assert.equal((await call('status')).spending.remaining, '0');
+  } finally {
+    try { await client.close(); }
+    finally {
+      try { await daemon?.close(); }
+      finally { await fixture.close(); }
+    }
+  }
+  assert.equal((await readdir(data)).some(file => file.startsWith('control.')), false);
 });
