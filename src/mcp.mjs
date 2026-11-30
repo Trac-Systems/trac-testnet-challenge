@@ -67,7 +67,7 @@ const specs = [
 ];
 
 export function makeMcp(call) {
-  const server = new Server({ name: 'trac-testnet-challenge', version: '0.2.0' }, { capabilities: { tools: {} } });
+  const server = new Server({ name: 'trac-testnet-challenge', version: '0.2.1' }, { capabilities: { tools: {} } });
   const tools = specs.map(([name, description, properties, required, hint]) => ({
     name: toolPrefix + name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false },
     annotations: notices[hint],

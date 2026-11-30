@@ -2,7 +2,7 @@
   "spec": 1,
   "id": "trac-testnet-challenge",
   "name": "Trac Testnet Challenge",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Use test TNK on the public MSB testnet and run checks on a private network.",
   "toolPrefix": "challenge",
   "source": {
@@ -75,6 +75,42 @@
     "startsApp": false
   },
   "skill": "SKILL.md",
+  "keys": [
+    {
+      "id": "wallet",
+      "label": "Challenge wallet (holds your test TNK)",
+      "kind": "trac-wallet",
+      "files": [
+        "{data}/node/keypair.json"
+      ],
+      "public": {
+        "argv": [
+          "{node}",
+          "{app}/bin/challenge.mjs",
+          "key",
+          "info",
+          "--data",
+          "{data}",
+          "--json"
+        ],
+        "json": true
+      },
+      "check": {
+        "argv": [
+          "{node}",
+          "{app}/bin/challenge.mjs",
+          "key",
+          "info",
+          "--data",
+          "{data}",
+          "--file",
+          "{keyFile}",
+          "--json"
+        ],
+        "json": true
+      }
+    }
+  ],
   "secrets": [
     {
       "env": "CHALLENGE_WALLET_PASSWORD",
@@ -230,5 +266,8 @@
   "publisher": {
     "name": "Trac Systems"
   },
-  "homepage": "https://github.com/Trac-Systems/trac-testnet-challenge"
+  "homepage": "https://github.com/Trac-Systems/trac-testnet-challenge",
+  "compatibility": {
+    "agentHub": ">=0.2.0"
+  }
 }

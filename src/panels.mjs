@@ -46,7 +46,7 @@ function validatorPanel(validator, wallet, node, spending) {
 }
 
 export const depositText = 'Send test TNK from your TAP Wallet to this address. It shows up here once confirmed.';
-const noWalletText = 'The Lab has no wallet yet. Ask your agent to create or import one, then send test TNK to it.';
+const noWalletText = 'The Challenge has no wallet yet. Ask your agent to create or import one, then send test TNK to it.';
 
 function depositPanel(wallet) {
   if (!wallet.address) {

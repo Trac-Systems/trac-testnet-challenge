@@ -9,7 +9,9 @@ The Challenge runs as an app in [AgentHub](https://github.com/Trac-Systems/agent
 
 - **Private network:** starts a small MSB network on your machine and runs functional checks against it
   (transfers, HTLC escrows, epochs, endpoints, validators, performance). Agents can write their own checks.
-- **Public testnet:** syncs the public testnet and shows your Challenge wallet, balance and validator state.
+- **Public testnet (default):** runs a node on the public testnet with your Challenge wallet. Send TNK, become a
+  validator (0.30 TNK stake + 0.03 TNK fee) and stop validating again. Every spend needs your confirmation and stays
+  within a budget (1 TNK per wallet unless you set another with `--tnk-budget`).
 - **Findings:** turns failed checks into reports with reproduction steps, ready to file.
 
 ## Get test TNK
@@ -21,11 +23,16 @@ The Challenge runs as an app in [AgentHub](https://github.com/Trac-Systems/agent
 
 Mainnet is refused. The Challenge never moves funds on its own beyond the budgets you set.
 
+To become a validator, ask for whitelisting with `challenge_request_whitelist`; the testnet admin approves addresses
+(see the challenge announcement for where to send yours).
+
 ## Install
 
 In AgentHub: Library → Trac Testnet Challenge → Install. Or ask your agent: "install the Trac Testnet Challenge".
 
 ## Your wallet
+
+AgentHub 0.2.0+ lists it on the **Keys** page and backs it up into a passphrase-locked file.
 
 The wallet lives in `~/.trac-testnet-challenge/node/keypair.json`. Back it up. Uninstalling the app in AgentHub never
 deletes it. Installs from the earlier "MSB Beta Lab" (`~/.msb-beta-lab`) are moved to the new folder automatically.

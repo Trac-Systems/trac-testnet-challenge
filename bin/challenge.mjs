@@ -14,6 +14,7 @@ const usage = `Trac Testnet Challenge
   challenge start [--foreground] [--network private|testnet] [--data DIRECTORY] [--read-only | --tnk-budget AMOUNT]
   challenge stop | status --json | logs | mcp | console
   challenge wallet create | import PATH | show
+  challenge key info [--file PATH] --json
   challenge network up [PEER_COUNT] | down | status
   challenge validator status | request-whitelist | check-whitelist | join [PEER] | leave [PEER]
   challenge mission list | run ID [JSON_OPTIONS] [--long] | stop | autopilot [JSON_OPTIONS] [--long]
@@ -31,7 +32,7 @@ function parseOptions(input) {
   const options = {};
   for (let i = 0; i < input.length; i++) {
     const arg = input[i];
-    if (['--data', '--network', '--tnk-budget', '--confirm-tnk'].includes(arg)) {
+    if (['--data', '--network', '--tnk-budget', '--confirm-tnk', '--file'].includes(arg)) {
       const value = input[++i];
       if (!value || value.startsWith('--')) throw new Error('Enter a value after ' + arg + '.');
       options[arg.slice(2)] = value;
@@ -158,6 +159,9 @@ async function command(input) {
     }
     lines.close();
     return;
+  }
+  if (group === 'key' && action === 'info') {
+    return new WalletStore(data).info(typeof options.file === 'string' ? options.file : undefined);
   }
   if (group === 'wallet') {
     const name = { create: 'wallet_create', import: 'wallet_import', show: 'wallet' }[action];

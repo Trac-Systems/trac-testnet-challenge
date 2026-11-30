@@ -25,6 +25,12 @@ export class WalletStore {
     return this.#save(await generateWallet());
   }
 
+  // Public information only, for AgentHub Keys: never creates or rewrites the key file.
+  async info(file = this.path) {
+    const wallet = await this.#read(file, this.password);
+    return { address: wallet.address, note: 'Trac testnet wallet used by the Challenge.' };
+  }
+
   async import(file, password = process.env.CHALLENGE_WALLET_IMPORT_PASSWORD ?? process.env.LAB_WALLET_IMPORT_PASSWORD) {
     if (typeof file !== 'string' || !file) throw new Error('Choose a Trac wallet keypair file to import.');
     const inputPassword = password === undefined ? this.password : Buffer.from(password);
