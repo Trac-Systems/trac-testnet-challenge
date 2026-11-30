@@ -1,7 +1,7 @@
 # Trac Testnet Challenge — architecture (draft 2026-11-28)
 
-The Challenge runs standalone or in AgentHub. It reads public beta state with a walletless MSB node and runs functional
-missions on private loopback networks. Public findings can go to Trac-Systems/main_settlement_bus issues.
+The Challenge runs standalone or in AgentHub. Wallet-backed sessions can use test TNK on the public beta. Walletless
+readers inspect public state and functional missions run on private loopback networks. Public findings can go to Trac-Systems/main_settlement_bus issues.
 Security findings use the private GitHub reporting workflow.
 
 Target: MSB v0.3.0-beta.5 (testnet channel `2222trac2network2msb2testnet2222`, bootstrap c184f4ad…; beta.3 nodes on the
@@ -52,9 +52,9 @@ standalone status command first without a data override. Set
 2. Fund: faucet (https://faucet.trac.network, no wallet needed) → balance visible.
 3. Node syncs on the beta testnet → "Synced".
 4. Missions start through autopilot or individually. All mission writes use private Challenge networks.
-5. Validating (optional, one part): whitelist request (OPEN OWNER QUESTION — default: the Challenge files a request with the
-   node address to a queue the testnet admin approves in batches) → become validator (0.03 TNK fee + 0.3 TNK stake) →
-   health (stake, fees earned, epochs signed; downgraded/banned with the plain reason).
+5. To validate, save a whitelist request and give the wallet address to the testnet whitelist operator. After signed
+   approval, confirm the 0.03 TNK fee and 0.30 TNK stake. Keep the session online while validating. Confirm a 0.03 TNK
+   fee to stop validating and release the stake.
 
 ## Test areas and pass rules (first set)
 
@@ -105,29 +105,56 @@ By default a Challenge data directory can create three new issues per UTC day. T
 creation so an interrupted request still counts. Missing authentication, a reached limit, or a filing error leaves
 the finding as a draft with its status. Manual filings and private reports retain their confirmation flow.
 
-### Public beta reader
+### Public testnet sessions
 
-The current public beta mode uses a fresh store and MSB's beta discovery configuration. It opens the node without a
-signing wallet or validator role and serves read requests on loopback. The Challenge records the first positive signed
-length during replication. `challenge_node_status` and the Node tab show peers, current and first confirmed lengths, whether
-the confirmed length advanced, the signed epoch and the confirmed balance of the admin address from the signed ledger.
-The pinned MSB OpenAPI lists a public mainnet RPC. The beta reader reports the external comparison as skipped.
+`challenge start --network testnet` starts a wallet-backed MSB node if the data folder has a Challenge wallet.
+It keeps the validator observer running and persists the Autobase store and writer key under
+`{data}/testnet-node/<wallet-address>/`. Restart with the same folder to retain validator identity. The wallet session
+runs until the operator stops it. Stopping closes the RPC, node and discovery sockets. Use the explicit leave action to
+release the stake before stopping. Peer discovery, connection concurrency and local HTTP connections have fixed limits,
+and one tester write runs at a time. The single MSB store grows with the replicated ledger.
+
+`--read-only` or a testnet start before wallet creation uses a disposable walletless node with a ten-minute deadline.
+Both session types pin the public beta discovery settings and expose read-only MSB RPC on loopback. The Node tab
+and `challenge_node_status` show signed and unsigned lengths, replication health and the signed epoch. The public
+diagnostics also report the first positive confirmed length and the signed admin balance. The pinned MSB OpenAPI lists
+a public mainnet RPC, so the Challenge skips the external comparison for the beta.
 [MSB OpenAPI](https://github.com/Trac-Systems/main_settlement_bus/blob/5a0d2f08c8617b02a942d560e2f5c3fcfbb586f1/docs/trac_network_http_api.openapi.yaml)
+
+#### Wallet actions
+
+- Transfers, validator joins and validator leaves use the wallet loaded by the daemon. The local control tools check the
+  pinned network identity, the signed wallet and role state, and the exact user-approved total. `challenge_testnet_quote`
+  gives the total, the 0.03 TNK fee and any principal or stake. Self-transfers debit the fee. Stake and fees are counted
+  against the budget even if the stake is recovered later.
+- The cumulative spending budget defaults to 1 TNK per data folder and wallet. `--tnk-budget AMOUNT` on restart changes
+  the cap while retaining the amount already reserved. Joining also requires budget room for the 0.03 TNK exit fee.
+  A validating wallet's transfers preserve the same fee in the budget and in its liquid balance. Keep at least 0.03 TNK
+  liquid to leave, including after funding a join with exactly 0.33 TNK.
+- The daemon records the hash and reserves the entire debit immediately before submission. A lost response can still
+  lead to signed confirmation. The last receipt per action appears in `status.spending.transactions`. A pending
+  receipt remains charged and blocks a new transaction of that action until signed confirmation, or until the tester
+  explicitly acknowledges the pending hash as `previousTx` and approves a new debit. Check the original hash via
+  `GET /v1/tx/<hash>` before doing so.
+- `challenge_request_whitelist` saves a local request in `{data}/testnet-whitelist-request.json` with the public address
+  and timestamp. Only the testnet admin can whitelist it on-chain. The validator panel and `challenge_check_whitelist`
+  read the real role from signed state.
 
 ## Rails (enforced in code, not only in the agent manual)
 
 - Network allow-list: beta testnet and the private network only. Mainnet and the Trac mainnet indexers are refused in the
   tools (network id + bootstrap check before any write).
-- Public beta sessions serve reads. Private Challenge sessions enforce mission submission rates.
-- Budgets: time and TNK per autopilot run; money-moving tools (transfer, validator, HTLC lock) declared as moneyTools.
+- Private Challenge sessions enforce mission submission rates and mission time and TNK budgets.
+- The manifests declare money-moving tools as `moneyTools` for AgentHub approvals. Validator panels carry the exact testnet amounts.
 - Findings require reproduction steps. Explore files eligible public findings automatically. Security-class findings
   use the private reporting workflow.
 - Filing uses the tester's own `gh` login (no shared token).
 
 ## MCP tools (challenge_*)
 
-status, wallet (address/balance, never secrets), faucet_link, node_status, validator_status, validator_request_whitelist,
-validator_join, validator_leave, transfer, htlc_lock, htlc_claim, htlc_refund, epochs, endpoints_check, mission_list,
+status, wallet (address/balance, never secrets), faucet_link, node_status, validator_status, request_whitelist, check_whitelist,
+testnet_quote, become_validator, unstake, validator_request_whitelist, validator_join, validator_leave, transfer,
+htlc_lock, htlc_claim, htlc_refund, epochs, endpoints_check, mission_list,
 mission_write, mission_run, mission_show, mission_delete, mission_settings, mission_stop, autopilot (focus, load, budget),
 performance_run, performance_results,
 network_up, network_down, network_status, findings,
@@ -139,6 +166,6 @@ Overview: kv Node, kv Wallet, status Validator, checks Test areas, form Autopilo
 
 ## Open owner questions
 
-- Who whitelists challenge validators and how testers ask (default: request queue, batch approval).
+- Choose who handles public validator requests and how testers submit their addresses for manual or batch approval.
 - Testnet indexers still run beta.3; moving them to beta.4 was offered, not done.
 - Tester TNK allowance beyond the faucet: not built.

@@ -3,7 +3,7 @@
   "id": "trac-testnet-challenge",
   "name": "Trac Testnet Challenge",
   "version": "0.2.0",
-  "description": "Run MSB beta checks on a private network and inspect public beta state with a reader.",
+  "description": "Use test TNK on the public MSB testnet and run checks on a private network.",
   "toolPrefix": "challenge",
   "source": {
     "type": "github",

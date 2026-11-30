@@ -1,15 +1,18 @@
 ---
 name: trac-testnet-challenge
-description: Run functional checks against a private MSB network and inspect the public beta as a reader.
+description: Use test TNK on the public MSB testnet and run functional checks on private loopback networks.
 ---
 
 # Trac Testnet Challenge
 
-- Start the Challenge with `challenge start`. Use `challenge status --json` for state and `challenge stop` to shut down.
+- Start a private Challenge with `challenge start`. Use `challenge status --json` for state and `challenge stop` to shut down. Mainnet is refused.
 - Use `challenge wallet create` or `challenge wallet import` to set up the wallet. Pass the import file as the next argument. Set `CHALLENGE_WALLET_PASSWORD` for password-protected storage. Keep wallet credentials out of tool arguments and results.
-- Use `challenge_network_up` to start a private network and `challenge_mission_list` to pick a mission. All transfers, HTLCs and validator changes belong on a private network.
-- `challenge start --network testnet` opens a reader session for at most ten minutes. Use it for sync and state reads. Mainnet is refused, and the Challenge never requests testnet funds.
-- Testers who got test TNK in their TAP Wallet send it to the Challenge wallet themselves: on the testnet the Overview shows a Deposit TNK box with the full address, a QR code and the confirmed balance. `challenge_wallet` returns the same address. Never send funds for the tester.
+- Use `challenge_network_up` to start a private network and `challenge_mission_list` to pick a mission. Missions, load checks, HTLCs and custom mission validation run in private mode.
+- `challenge start --network testnet` opens a wallet-backed session when the Challenge wallet exists. It runs until stopped. Use `--read-only` for a ten-minute inspection session. With an empty data folder, testnet starts as a reader. If you create a wallet during that session, stop and start again to use it.
+- Testers send test TNK from their TAP Wallet to the address in the Deposit TNK box. Check the confirmed balance with `challenge_wallet`.
+- For public testnet transfers, joining or leaving, call `challenge_testnet_quote` with the action and, for transfers, the recipient and amount. Show the total debit, fee and any stake to the tester. After the tester approves those details, pass the quoted total as `confirmTnk` to the matching tool. The CLI takes `--confirm-tnk TOTAL`. AgentHub's validator buttons show the amounts and collect confirmation. The Wallet panel shows the remaining TNK budget. Set a different cumulative cap with `challenge start --network testnet --tnk-budget AMOUNT` after stopping, and keep 0.03 TNK liquid for unstaking.
+- `challenge_request_whitelist` saves the wallet address locally for the testnet whitelist operator. The tester shares the address with the operator, then uses `challenge_check_whitelist` to read signed approval. Join costs 0.33 TNK including stake. Leave costs 0.03 TNK and releases the stake upon confirmation. Confirm `whitelisted` with zero stake before stopping if the tester wants to stop validating. Keep the same data folder when resuming a validator.
+- If a public transaction is pending, use its hash in the loopback RPC or inspect `spending.transactions` in `challenge_status`. Obtain fresh consent before attempting a new transaction. The corresponding MCP tool takes `previousTx` to acknowledge an unresolved transaction of the same type.
 - Autopilot runs built-ins first, then waits for custom functional checks while its time and TNK budgets last. Read the findings and suggested areas from Challenge tools, write and run a check, then repeat. Disable this with `challenge mission settings '{"explore":false}'`.
 - Explore can automatically file public findings with reproduction steps using the tester's GitHub CLI login. The default is three new issues per UTC day. Outside Explore, use the findings CLI with `--confirm` after owner approval. Mark sensitive findings with `security: true` so they use the private report workflow.
 
