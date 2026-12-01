@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { maxMissionSeconds, testAreas } from './mission-options.mjs';
-import { runPlugin } from './plugin-process.mjs';
+import { readPluginMeta } from './plugin-meta.mjs';
 import { amountInUnits } from './rails.mjs';
 import { privateDir, writeText } from './storage.mjs';
 
@@ -32,13 +32,8 @@ export class Plugins {
     if (typeof source !== 'string' || !source.trim() || Buffer.byteLength(source) > 16_384) {
       throw new Error('Enter an ES module of at most 16 KiB.');
     }
-    let meta;
-    try {
-      meta = await runPlugin(this.data, source);
-    } catch (error) {
-      if (error.name === 'TimeoutError') throw new Error('Plugin metadata validation reached its time limit.');
-      throw error;
-    }
+    // Saving and loading read meta as data; the module itself runs only when the user starts the mission.
+    const meta = readPluginMeta(source);
     if (meta?.id !== id || !areas.has(meta.area) || !text(meta.label, 120) || !text(meta.description, 2000)) {
       throw new Error('Export meta with the mission ID, a listed area, a label and a description.');
     }

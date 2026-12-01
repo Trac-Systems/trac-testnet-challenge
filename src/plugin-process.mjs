@@ -23,9 +23,9 @@ function messageLine(message) {
   return line + '\n';
 }
 
-export async function runPlugin(data, source, { signal, dispatch } = {}) {
-  const mode = dispatch ? 'run' : 'validate';
-  signal ??= AbortSignal.timeout(3000);
+// Mission code runs only here, when the user starts a mission. Saving and loading never import it (see plugin-meta.mjs).
+export async function runPlugin(data, source, { signal, dispatch }) {
+  const mode = 'run';
   const directory = await mkdtemp(join(await realpath(data), '.mission-'));
   try {
     await Promise.all([copyFile(runner, join(directory, 'runner.mjs')),

@@ -84,8 +84,9 @@ The Performance cell shows the latest result for each check and capacity points 
 
 ### Custom missions and Explore
 
-Custom ES modules live in `{data}/missions/custom/<id>.mjs`. The Challenge checks `meta` and `async run(kit)` in a
-child process before saving. Mission code is the tester's agent's own code and is deliberately not caged: it runs as a
+Custom ES modules live in `{data}/missions/custom/<id>.mjs`. The Challenge reads `meta` as a plain literal and checks the
+`async run(kit)` export without running the module, both when saving and at startup. The code runs only when the user
+starts the mission. Mission code is the tester's agent's own code and is deliberately not caged: it runs as a
 normal Node process with the Challenge's packages (`import 'trac-msb/...'` works), sockets and files, so it can find real
 bugs. The limits sit outside the code: each run gets its own temporary working directory (removed afterwards), a 4 GiB
 V8 heap limit, a 6 GiB resident-memory monitor and a wall-clock limit, and every kit action passes the daemon's TNK,

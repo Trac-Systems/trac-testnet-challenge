@@ -19,7 +19,7 @@ description: Use test TNK on the public MSB testnet and run functional checks on
 
 ## Write your own mission
 
-Save one ES module with `challenge_mission_write({id, source})` or `challenge mission write ID PATH`. The default per-run ceiling is 0.25 TNK. Change it once with `challenge mission settings '{"pluginTnkCap":"0.10"}'`. Every kit method is asynchronous. `kit.network.up()` starts a disposable private fixture with the declared number of funded peers. The Challenge cleans it up at the end of the run.
+Save one ES module with `challenge_mission_write({id, source})` or `challenge mission write ID PATH`. Write `meta` as a plain literal (strings, numbers, booleans, objects, arrays). Saving and Challenge startup read it as data and run nothing; the code runs only when you start it with `challenge_mission_run`, as a normal Node process under your user account with network access. The default per-run ceiling is 0.25 TNK. Change it once with `challenge mission settings '{"pluginTnkCap":"0.10"}'`. Every kit method is asynchronous. `kit.network.up()` starts a disposable private fixture with the declared number of funded peers. The Challenge cleans it up at the end of the run.
 
 ```js
 export const meta = {
