@@ -90,16 +90,23 @@ async function closeBetaSession(node, rpc, removeStore) {
   }
 }
 
-export async function nodeStatus(node, mode, rpc) {
+// On a live network new entries arrive a few seconds before indexers confirm them, so confirmed === unconfirmed
+// holds only between rounds. A node that matched within this window and is not stalled counts as synced; a node that
+// is catching up never matches, so it still reads as syncing.
+export const SYNCED_GRACE_MS = 120_000;
+const lastMatch = new WeakMap();
+
+export async function nodeStatus(node, mode, rpc, now = Date.now()) {
   if (!node) return { network: mode, synced: false, peers: 0, epoch: null };
   const replication = node.replicationStatus();
   const signed = node.getConfirmedLength();
   const unsigned = node.getUnconfirmedLength();
+  if (signed > 0 && signed === unsigned) lastMatch.set(node, now);
   const firstConfirmedLength = mode === 'testnet' ? rememberFirstConfirmedLength(node, signed) : null;
   const status = {
     network: mode, peers: replication.connections, signed, unsigned,
-    synced: replication.connections > 0 && signed > 0 && signed === unsigned &&
-      (!replication.stall || replication.stall.state === 'ok'),
+    synced: replication.connections > 0 && signed > 0 && now - (lastMatch.get(node) ?? -Infinity) < SYNCED_GRACE_MS &&
+      (!replication.stall || replication.stall.state !== 'stalled'),
     epoch: await node.getCurrentEpoch(), rpc: rpc?.url, replication,
   };
   if (mode === 'testnet') {

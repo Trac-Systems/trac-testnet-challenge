@@ -206,6 +206,7 @@
         "status": "panels.node"
       }
     },
+    { "type": "number", "title": "Peers", "source": { "status": "peers" } },
     {
       "type": "kv",
       "title": "Wallet",
