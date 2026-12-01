@@ -5,7 +5,7 @@ import { checkEndpoints } from './endpoints.mjs';
 import { Findings } from './findings.mjs';
 import { Missions } from './missions.mjs';
 import { testnetFaucet } from './mission-options.mjs';
-import { nodeStatus, startBetaReader, startBetaWallet, validatorStatus, walletStatus } from './node.mjs';
+import { nodeStatus, sampleSync, SYNC_SAMPLE_MS, startBetaReader, startBetaWallet, validatorStatus, walletStatus } from './node.mjs';
 import { panels } from './panels.mjs';
 import { PrivateNetwork } from './private-network.mjs';
 import { networkMode } from './rails.mjs';
@@ -43,6 +43,7 @@ export class Challenge {
   #tail = Promise.resolve();
   #closing = false;
   #autoJoinTimer = null;
+  #syncTimer = null;
   #autoJoinBusy = false;
 
   constructor(data, mode, { gh, issueClient, whitelistClient, relay, autoJoinMs = AUTO_JOIN_MS, log = () => {}, readOnly = false, tnkBudget,
@@ -76,6 +77,10 @@ export class Challenge {
   get rpc() { return this.mode === 'testnet' ? this.testnet?.rpc : this.network?.rpc; }
 
   async start({ onReader = () => {} } = {}) {
+    this.#syncTimer ??= setInterval(() => {
+      try { sampleSync(this.localNode); } catch {}
+    }, SYNC_SAMPLE_MS);
+    this.#syncTimer.unref?.();
     await this.missions.load();
     await this.findings.recoverAutomatic();
     const exists = await access(this.walletStore.path).then(() => true, error => {
@@ -413,6 +418,8 @@ export class Challenge {
   async close() {
     this.#closing = true;
     this.#stopAutoJoin();
+    clearInterval(this.#syncTimer);
+    this.#syncTimer = null;
     await this.#exclusive(async () => {
       const drainingWrites = this.writes?.close();
       try {

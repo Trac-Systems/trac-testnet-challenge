@@ -91,17 +91,34 @@ async function closeBetaSession(node, rpc, removeStore) {
 }
 
 // On a live network new entries arrive a few seconds before indexers confirm them, so confirmed === unconfirmed
-// holds only between rounds. A node that matched within this window and is not stalled counts as synced; a node that
-// is catching up never matches, so it still reads as syncing.
+// holds only between rounds, and under steady traffic it may never hold at all. A node keeps up when its confirmed
+// length reaches the unconfirmed length of an earlier sample that was still waiting for confirmation. A node that
+// kept up within this window and is not stalled counts as synced; a node that is catching up does not reach its
+// earlier unconfirmed length in time, so it still reads as syncing.
 export const SYNCED_GRACE_MS = 120_000;
+export const SYNC_SAMPLE_MS = 10_000;
+const MAX_SAMPLES = 64;
 const lastMatch = new WeakMap();
+const samples = new WeakMap();
+
+// Record one sample. Called by nodeStatus and by a timer while the node runs, so the state is right on first view.
+export function sampleSync(node, now = Date.now()) {
+  if (!node) return;
+  const signed = node.getConfirmedLength();
+  const unsigned = node.getUnconfirmedLength();
+  if (!Number.isSafeInteger(signed) || !Number.isSafeInteger(unsigned)) return;
+  const history = (samples.get(node) ?? []).filter(sample => sample.at <= now && now - sample.at < SYNCED_GRACE_MS);
+  if (signed > 0 && (signed === unsigned || history.some(sample => sample.signed < sample.unsigned && sample.unsigned <= signed))) lastMatch.set(node, now);
+  history.push({ at: now, signed, unsigned });
+  samples.set(node, history.slice(-MAX_SAMPLES));
+}
 
 export async function nodeStatus(node, mode, rpc, now = Date.now()) {
   if (!node) return { network: mode, synced: false, peers: 0, epoch: null };
   const replication = node.replicationStatus();
   const signed = node.getConfirmedLength();
   const unsigned = node.getUnconfirmedLength();
-  if (signed > 0 && signed === unsigned) lastMatch.set(node, now);
+  sampleSync(node, now);
   const firstConfirmedLength = mode === 'testnet' ? rememberFirstConfirmedLength(node, signed) : null;
   const status = {
     network: mode, peers: replication.connections, signed, unsigned,
