@@ -1,4 +1,4 @@
-import { once } from 'node:events';
+import { errorMonitor, once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import MainSettlementBus from 'trac-msb/src/index.js';
@@ -9,6 +9,12 @@ import { privateDir } from './storage.mjs';
 
 const firstConfirmedLengths = new WeakMap();
 const publicEpoch = Object.freeze({ status: 'skipped', note: 'The MSB docs do not list a public beta RPC.' });
+const NO_PEERS_MS = 60_000;
+const socketErrorCodes = new Set([
+  'EACCES', 'EPERM', 'EADDRINUSE', 'EADDRNOTAVAIL', 'EAFNOSUPPORT',
+  'ENETDOWN', 'ENETUNREACH', 'EHOSTDOWN', 'EHOSTUNREACH', 'ENOBUFS',
+]);
+const peerDiscovery = new WeakMap();
 
 function rememberFirstConfirmedLength(node, length) {
   if (length > 0 && !firstConfirmedLengths.has(node)) firstConfirmedLengths.set(node, length);
@@ -60,6 +66,7 @@ async function openBetaSession(config, wallet, removeStore) {
   try {
     node = new MainSettlementBus(config, wallet);
     const ready = node.ready();
+    node.network.once('ready', () => watchPublicPeers(node));
     const base = node.state.base;
     // The first signed update can arrive before the control server starts accepting status requests.
     const observe = () => {
@@ -76,6 +83,48 @@ async function openBetaSession(config, wallet, removeStore) {
     await closeBetaSession(node, rpc, removeStore).catch(() => {});
     throw error;
   }
+}
+
+export function watchPublicPeers(node) {
+  const { swarm } = node.network;
+  const { dht } = swarm;
+  const discovery = { timedOut: false, code: null };
+  peerDiscovery.set(node, discovery);
+  let timer;
+
+  function updatePeers() {
+    if (swarm.connections.size > 0) {
+      clearTimeout(timer);
+      timer = undefined;
+      discovery.timedOut = false;
+      discovery.code = null;
+    } else if (timer === undefined && !discovery.timedOut) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        discovery.timedOut = swarm.connections.size === 0;
+      }, NO_PEERS_MS);
+      timer.unref?.();
+    }
+  }
+
+  function rememberSocketError(error) {
+    if (swarm.connections.size === 0 && socketErrorCodes.has(error?.code)) discovery.code = error.code;
+  }
+
+  // Hyperswarm emits update after it adds or removes an open connection.
+  swarm.on('update', updatePeers);
+  swarm.on(errorMonitor, rememberSocketError);
+  dht.on(errorMonitor, rememberSocketError);
+  // Observe the existing bootstrap promise, including a failed UDP bind.
+  void dht.fullyBootstrapped().catch(rememberSocketError);
+  node.once('close', () => {
+    clearTimeout(timer);
+    swarm.off('update', updatePeers);
+    swarm.off(errorMonitor, rememberSocketError);
+    dht.off(errorMonitor, rememberSocketError);
+    peerDiscovery.delete(node);
+  });
+  updatePeers();
 }
 
 async function closeBetaSession(node, rpc, removeStore) {
@@ -120,6 +169,7 @@ export async function nodeStatus(node, mode, rpc, now = Date.now()) {
   const unsigned = node.getUnconfirmedLength();
   sampleSync(node, now);
   const firstConfirmedLength = mode === 'testnet' ? rememberFirstConfirmedLength(node, signed) : null;
+  const discovery = mode === 'testnet' && replication.connections === 0 ? peerDiscovery.get(node) : undefined;
   const status = {
     network: mode, peers: replication.connections, signed, unsigned,
     synced: replication.connections > 0 && signed > 0 && now - (lastMatch.get(node) ?? -Infinity) < SYNCED_GRACE_MS &&
@@ -127,6 +177,10 @@ export async function nodeStatus(node, mode, rpc, now = Date.now()) {
     epoch: await node.getCurrentEpoch(), rpc: rpc?.url, replication,
   };
   if (mode === 'testnet') {
+    if (discovery?.timedOut) {
+      status.warning = 'No peers found after 60 s. The testnet node finds peers over UDP. Check that this machine allows outbound UDP.';
+      if (discovery.code) status.warning += ' Socket error (' + discovery.code + ').';
+    }
     const admin = await node.state.getAdminEntry();
     status.reader = {
       firstConfirmedLength,
