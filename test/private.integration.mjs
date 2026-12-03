@@ -219,9 +219,9 @@ test('AgentHub wallet setup, testnet spending and independent private missions s
     assert.equal(rpcWrite.status, 403);
     await rpcWrite.body.cancel();
     await assert.rejects(call('htlc_lock'), /only on a private Challenge network/);
-    await assert.rejects(call('mission_run', { id: 'transfers' }), /Start the private network first/);
+    await assert.rejects(call('mission_run', { id: 'transfers', network: 'private' }), /Start the private network first/);
     await call('mission_settings', { explore: false });
-    const job = await tool('autopilot', { focus: 'transactions', seconds: 45 });
+    const job = await tool('autopilot', { focus: 'transactions', seconds: 45, network: 'private' });
     const coexist = await call('status');
     assert.equal(coexist.testnetSession, 'wallet');
     assert.equal(coexist.rpc, status.rpc);
