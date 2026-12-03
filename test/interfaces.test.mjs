@@ -8,6 +8,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { callControl } from '../src/control.mjs';
 import { Challenge } from '../src/challenge.mjs';
 import { checkEndpoints } from '../src/endpoints.mjs';
+import { missionNetworkRule } from '../src/mission-network.mjs';
 import { makeMcp } from '../src/mcp.mjs';
 import { panels } from '../src/panels.mjs';
 import { START_PROMPT } from '../src/start-prompt.mjs';
@@ -76,12 +77,11 @@ test('MCP returns the same start instructions as a prompt and a read tool', asyn
   await server.connect(serverTransport);
   await client.connect(clientTransport);
 
-  assert.equal(client.getServerVersion().version, '0.2.14');
+  assert.equal(client.getServerVersion().version, '0.2.15');
   assert.deepEqual(client.getServerCapabilities().prompts, {});
-  assert.deepEqual(await client.listPrompts(), { prompts: [{
-    name: 'challenge_start',
-    description: 'Run the Challenge continuously: built-in missions, then your own custom missions.',
-  }] });
+  const { prompts: [prompt] } = await client.listPrompts();
+  assert.equal(prompt.name, 'challenge_start');
+  assert.ok(prompt.description.includes(missionNetworkRule));
   assert.deepEqual(await client.getPrompt({ name: 'challenge_start' }),
     { messages: [{ role: 'user', content: { type: 'text', text: START_PROMPT } }] });
   await assert.rejects(client.getPrompt({ name: 'unknown' }), /Unknown Challenge prompt/);
@@ -95,6 +95,12 @@ test('MCP returns the same start instructions as a prompt and a read tool', asyn
   assert.match(guide, /export async function run\(kit\)/);
   assert.match(guide, /`ok: false`/);
   assert.doesNotMatch(guide, /\n## /);
+  assert.ok(START_PROMPT.includes(missionNetworkRule));
+  assert.ok(guide.includes(missionNetworkRule));
+  for (const name of ['start_prompt', 'mission_guide', 'mission_write', 'mission_run', 'autopilot', 'network_up', 'performance_run']) {
+    assert.ok(tools.find(tool => tool.name === 'challenge_' + name).description.includes(missionNetworkRule), name);
+  }
+  assert.ok((await readFile(new URL('../README.md', import.meta.url), 'utf8')).includes(missionNetworkRule));
 });
 
 test('Challenge notes are private, bounded, and available when a session resumes', async t => {
@@ -269,4 +275,25 @@ test('a running autopilot shows its progress and Stop; an unstarted private node
   const idle = panels({ ...base, node: { network: 'private', peers: 0 }, privateNetwork: { running: false, nodes: 0 } });
   assert.equal(idle.node.lead.value, 'Not started');
   assert.equal(idle.autopilot.submit.label, 'Run autopilot');
+});
+
+test('AgentHub shows one TNK approval for a public Autopilot or mission run', () => {
+  const view = panels({
+    node: { network: 'testnet', synced: true, rpc: 'http://127.0.0.1:12345', testnetSession: 'wallet' },
+    wallet: { address: 'wallet', balance: '3' }, validator: { state: 'none', stake: '0' },
+    privateNetwork: { running: false, nodes: 0 }, results: [], findings: [],
+    spending: { remaining: '2', dailyFeesRemaining: '2' }, testnetQuote: { total: '1.1' },
+    missions: [{ id: 'transfers', label: 'Transfer', testnet: true, testnetQuote: { total: '0.19', fees: '0.09' } },
+      { id: 'fresh-sync', label: 'Fresh sync', testnet: false }],
+  });
+  assert.equal(view.autopilot.submit.tool, 'challenge_autopilot');
+  assert.equal(view.autopilot.submit.money.field, 'confirmTnk');
+  assert.equal(view.autopilot.fields.find(item => item.name === 'confirmTnk').value, '1.1');
+  const [transfers, freshSync] = view.missions.items;
+  assert.equal(view.missions.tip, missionNetworkRule);
+  const [action] = transfers.actions;
+  assert.deepEqual(action.args, { id: 'transfers', network: 'testnet', confirmTnk: '0.19' });
+  assert.equal(action.money.value, '0.19');
+  assert.equal(freshSync.text, 'Private network only');
+  assert.deepEqual(freshSync.actions, []);
 });

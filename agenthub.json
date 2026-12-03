@@ -2,8 +2,8 @@
   "spec": 1,
   "id": "trac-testnet-challenge",
   "name": "Trac Testnet Challenge",
-  "version": "0.2.14",
-  "description": "Use test TNK on the public MSB testnet and run checks on a private network.",
+  "version": "0.2.15",
+  "description": "Missions, Autopilot and Explore use the live testnet with your wallet by default.",
   "publisher": {
     "name": "Trac Systems"
   },
@@ -13,7 +13,7 @@
   "source": {
     "type": "github",
     "repo": "Trac-Systems/trac-testnet-challenge",
-    "tag": "v0.2.14",
+    "tag": "v0.2.15",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {

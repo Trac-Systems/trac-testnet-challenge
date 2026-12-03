@@ -18,6 +18,7 @@ const usage = `Trac Testnet Challenge
   challenge key info [--file PATH] --json
   challenge network up [PEER_COUNT] | down | status
   challenge validator status | request-whitelist | check-whitelist | join [PEER] | leave [PEER]
+  challenge mission quote [JSON_OPTIONS]
   challenge mission list | run ID [JSON_OPTIONS] [--long] | stop | autopilot [JSON_OPTIONS] [--long]
   challenge mission write ID PATH | show ID | delete ID | settings [JSON_OPTIONS]
   challenge performance run [JSON_OPTIONS] [--long] | results [RUN_ID]
@@ -192,15 +193,20 @@ async function command(input) {
   }
   if (group === 'mission') {
     if (action === 'list') return call('mission_list');
+    if (action === 'quote') return call('testnet_quote', { ...json(arg), action: 'missions' });
     if (action === 'write') {
       if (!arg || !more) throw new Error('Enter the mission ID and ES module path.');
       return call('mission_write', { id: arg, source: await readFile(more, 'utf8') });
     }
     if (action === 'show' || action === 'delete') return call('mission_' + action, { id: arg });
     if (action === 'settings') return call('mission_settings', json(arg));
-    if (action === 'run') return call('mission_run', { ...json(more), ...(options.long && { long: true }), id: arg });
     if (action === 'stop') return call('mission_stop');
-    if (action === 'autopilot') return call('autopilot', { ...json(arg), ...(options.long && { long: true }) });
+    if (action === 'run' || action === 'autopilot') {
+      const args = { ...json(action === 'run' ? more : arg), ...(options.long && { long: true }) };
+      if (options.network !== undefined) args.network = options.network;
+      if (options['confirm-tnk'] !== undefined) args.confirmTnk = options['confirm-tnk'];
+      return action === 'run' ? call('mission_run', { ...args, id: arg }) : call('autopilot', args);
+    }
   }
   if (group === 'performance') {
     if (action === 'run') return call('performance_run', { ...json(arg), ...(options.long && { long: true }) });
@@ -210,7 +216,7 @@ async function command(input) {
     if (action === 'list') return call('findings');
     if (action === 'create') return call('finding_create', json(arg));
     const name = { show: 'finding_show', file: 'finding_file', 'report-private': 'finding_report_private', repro: 'repro' }[action];
-    if (name) return call(name, { fingerprint: arg, confirmed: options.confirm === true });
+    if (name) return call(name, { fingerprint: arg, confirmed: options.confirm === true, confirmTnk: options['confirm-tnk'] });
   }
   if (group === 'call' && action) {
     const { confirmed, ...args } = json(arg);

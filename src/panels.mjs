@@ -1,7 +1,8 @@
 import { amountInUnits, tnk } from './rails.mjs';
-import { defaultExploreSeconds, maxMissionSeconds, missionFocus, testAreas, testnetFaucet } from './mission-options.mjs';
+import { defaultExploreSeconds, maxAutopilotSeconds, maxMissionSeconds, missionFocus, testAreas, testnetFaucet } from './mission-options.mjs';
 import { performanceArea, performanceCapacity } from './performance-options.mjs';
 import { testnetFee, testnetJoinCost, testnetStake } from './testnet-writes.mjs';
+import { missionNetworkRule } from './mission-network.mjs';
 import { msbVersion } from './versions.mjs';
 
 const item = (label, value, extra = {}) => ({ label, value: value ?? '—', ...extra });
@@ -35,7 +36,8 @@ function validatorPanel(validator, wallet, node, spending) {
       const receipt = spending?.transactions?.[action.tool.slice('challenge_'.length)];
       const fee = amountInUnits(testnetFee);
       const remaining = amountInUnits(spending?.remaining ?? '0', { allowZero: true });
-      if (spending?.busy) action.disabled = 'A public testnet write is in progress.';
+      if (spending?.mission) action.disabled = 'Wait for the public testnet run and any TNK return.';
+      else if (spending?.busy) action.disabled = 'A public testnet write is in progress.';
       else if (receipt?.status === 'pending') action.disabled = 'Waiting for signed confirmation of the previous transaction.';
       else if (validator.state === 'validator' && amountInUnits(wallet.balance ?? '0', { allowZero: true }) < fee) {
         action.disabled = 'You need at least ' + testnetFee + ' TNK for the network fee.';
@@ -78,9 +80,28 @@ function depositPanel(wallet) {
 }
 
 export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active, autopilot, automaticIssues,
-  autopilotBudget, explore = true, spending }) {
+  autopilotBudget, explore = true, spending, testnetQuote }) {
   const online = Boolean(node.rpc);
   const walletSetup = node.testnetSession === 'setup';
+  const publicRun = node.testnetSession === 'wallet' && testnetQuote;
+  const testnetDisabled = active || spending?.busy ? 'Wait for the running testnet operation to finish.'
+    : spending?.mission ? 'Wait for the previous run to return its test TNK.'
+      : !node.synced ? 'Wait for the public testnet node to sync.' : undefined;
+  const missionApproval = 'This approves the maximum test TNK debit for this run. The Challenge returns temporary TNK and stake after the run. Network fees are spent.';
+  const missionAction = mission => {
+    const quote = mission.testnetQuote;
+    if (!publicRun || !quote) return [];
+    const reserve = amountInUnits(quote.total, { allowZero: true }) > 0n ? amountInUnits(testnetFee) : 0n;
+    const available = amountInUnits(spending.remaining, { allowZero: true });
+    const liquid = amountInUnits(wallet.balance ?? '0', { allowZero: true });
+    const debit = amountInUnits(quote.total, { allowZero: true }) + reserve;
+    const daily = amountInUnits(spending.dailyFeesRemaining ?? '0', { allowZero: true });
+    const disabled = testnetDisabled ?? (debit > available || debit > liquid ? 'The wallet or testnet TNK budget is too low.'
+      : amountInUnits(quote.fees, { allowZero: true }) > daily ? 'The remaining daily testnet fee budget is too low.' : undefined);
+    return [{ label: 'Run on testnet', tool: 'challenge_mission_run', primary: true,
+      args: { id: mission.id, network: 'testnet', confirmTnk: quote.total },
+      money: { value: quote.total, unit: 'TNK', text: missionApproval + ' Maximum fees are ' + quote.fees + ' TNK.' }, disabled }];
+  };
   const checks = testAreas.map(([id, label]) => {
     const entries = missions.filter(mission => mission.area === id);
     const last = results.find(result => entries.some(mission => mission.id === result.mission));
@@ -118,7 +139,8 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     item('Confirmed length', node.signed), item('MSB', msbVersion())];
   const sessionItems = node.network === 'testnet' ? [
     item('Session', { wallet: 'Wallet', setup: 'Wallet setup', reader: 'Read-only' }[node.testnetSession]),
-    ...(spending ? [item('Local writer', spending.localWriter ? 'Active' : 'Inactive')] : []),
+    ...(spending ? [item('Local writer', spending.localWriter ? 'Active' : 'Inactive'),
+      ...(spending.mission && !active ? [item('Mission TNK', 'Waiting to return temporary TNK')] : [])] : []),
   ] : [];
   const readerItems = node.reader ? [
     item('First confirmed length', node.reader.firstConfirmedLength),
@@ -128,10 +150,12 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     item('Beta admin confirmed balance', node.reader.balance && tnk(BigInt(node.reader.balance.balance)) + ' TNK'),
   ] : [];
   const autopilotItems = autopilot ? [
+    item('Network', autopilot.network === 'testnet' ? 'Live testnet' : 'Private network'),
     item('Phase', { 'built-ins': 'Built-in checks', explore: 'Explore', finished: 'Finished' }[autopilot.phase]),
     item('Explore rounds', autopilot.rounds),
     item('Remaining time', autopilot.remainingSeconds + ' s'),
     item('Remaining TNK', autopilot.remainingTnk + ' TNK'),
+    ...(autopilot.message ? [item('Run result', autopilot.message)] : []),
     ...testAreas.map(([area, label]) => item(label, autopilot.coverage[area])),
     ...(autopilot.next ? [item('Next functional check', autopilot.next.instruction),
       item('Suggested area', testAreas.find(([area]) => area === autopilot.next.suggestedAreas[0])?.[1])] : []),
@@ -155,30 +179,36 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     checks: { items: checks },
     ...((node.network === 'private' || walletSetup || node.testnetSession === 'wallet') && { autopilot: {
       layout: 'row',
+      tip: missionNetworkRule,
       // While a run is active the form shows its progress and a Stop button instead of a second Run.
       fields: active ? [] : [
-        { name: 'focus', label: 'Focus', type: 'select',
-          options: missionFocus.filter(([id]) => id !== performanceArea).map(([, label]) => label), value: 'All' },
-        { name: 'minutes', label: 'Time budget (minutes)', type: 'number', value: (explore ? defaultExploreSeconds : maxMissionSeconds) / 60 },
-        { name: 'tnk', label: 'TNK budget', type: 'text', value: autopilotBudget },
+        ...(!publicRun ? [{ name: 'focus', label: 'Focus', type: 'select',
+          options: missionFocus.filter(([id]) => id !== performanceArea).map(([, label]) => label), value: 'All' }] : []),
+        { name: 'minutes', label: 'Time budget (minutes)', type: 'number', value: (publicRun ? maxAutopilotSeconds : explore ? defaultExploreSeconds : maxMissionSeconds) / 60 },
+        ...(publicRun ? [{ name: 'confirmTnk', label: 'Maximum test TNK debit', type: 'text', value: testnetQuote.total }]
+          : [{ name: 'tnk', label: 'TNK budget', type: 'text', value: autopilotBudget }]),
       ],
       submit: active ? { label: 'Stop autopilot', to: 'tool', tool: 'challenge_mission_stop' }
         : { label: 'Run autopilot', to: 'tool', tool: 'challenge_autopilot',
-          money: { field: 'tnk', unit: 'TNK', text: 'Autopilot spends up to {tnk} TNK of private Challenge coins and starts the private network if needed.' } },
+          money: publicRun ? { field: 'confirmTnk', unit: 'TNK', text: missionApproval }
+            : { field: 'tnk', unit: 'TNK', text: 'Autopilot spends up to {tnk} private TNK and starts the private network if needed.' } },
       ...(active && { meter: {
         label: active.mission ? 'Running: ' + active.mission : 'Explore · waiting for a custom mission',
         value: Math.max(0, Math.min(active.seconds, Math.floor((Date.now() - Date.parse(active.startedAt)) / 1000))) + ' s',
         caption: active.seconds + ' s budget', ratio: Math.max(0, Math.min(1, (Date.now() - Date.parse(active.startedAt)) / (active.seconds * 1000))),
       } }),
     } }),
-    private: { lead: { value: privateNetwork.running ? 'Running' : 'Not started' }, items: [item('Nodes', privateNetwork.nodes)] },
+    private: { tip: missionNetworkRule, lead: { value: privateNetwork.running ? 'Running' : 'Not started' }, items: [item('Nodes', privateNetwork.nodes)] },
     missionProgress: { items: [...autopilotItems, ...(automaticIssues ? [
       item('Automatic issue usage today', automaticIssues.used + ' / ' + automaticIssues.limit),
       ...(automaticIssues.last ? [item('Latest automatic issue status', automaticIssues.last.message)] : []),
     ] : [])] },
     // Load tests are optional: Autopilot "All" never runs them, so "idle" read like something was stuck.
-    missions: { items: missions.map(mission => ({ id: mission.id, title: mission.label, text: mission.id,
-      badge: mission.area === performanceArea && mission.state === 'idle' ? 'optional' : mission.state })) },
+    missions: { tip: missionNetworkRule, items: missions.map(mission => ({
+      id: mission.id, title: mission.label, text: mission.testnet ? 'Live testnet' : 'Private network only',
+      badge: mission.area === performanceArea && mission.state === 'idle' ? 'optional' : mission.state,
+      actions: missionAction(mission),
+    })) },
     drafts: { items: findings.filter(finding => !finding.url).map(finding => ({
       id: finding.fingerprint, title: finding.title, text: finding.security ? 'Private report' : finding.automatic?.message ?? 'Issue draft',
     })), empty: 'No findings to file.' },

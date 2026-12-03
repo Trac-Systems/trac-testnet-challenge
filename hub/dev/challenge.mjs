@@ -1,3 +1,5 @@
+import { missionNetworkRule } from '../../src/mission-network.mjs';
+
 // Trac Testnet Challenge for the mock hub: one real MSB node on the beta testnet, the tester's wallet, the validator state
 // machine, the test areas, findings and a private network for heavy tests. The hub only draws declared panels;
 // everything Challenge-specific here is data (see page/API.md: kv, status, checks, tabs).
@@ -25,7 +27,7 @@ export function makeChallenge(now = Date.now(), seedSeries = []) {
       { id: 'endpoints', label: 'Endpoints', state: 'pass', passed: 14, total: 14, lastRun: now - 31 * MIN, tip: 'Every HTTP and RPC endpoint your node serves, with good and bad input.' },
       { id: 'subnets', label: 'Subnets', state: 'pass', passed: 1, total: 1, lastRun: now - 26 * MIN, tip: 'Deploy a subnet with the trac-peer beta and send subnet transactions.' },
       { id: 'private', label: 'Private network', state: 'running', passed: 4, total: 4, lastRun: now - 1 * MIN, text: 'Load test · 412 tx/s', tip: 'Heavy and destructive tests on a local network on this machine. Never on the testnet.' },
-      { id: 'performance', label: 'Performance', state: 'idle', passed: 0, total: 5, tip: 'Five load checks on disposable private networks. Your agent starts them (performance_run).' },
+      { id: 'performance', label: 'Performance', state: 'idle', passed: 0, total: 5, tip: 'Five load checks on disposable private networks. Use challenge_performance_run.' },
     ],
     filed: [
       { title: 'Epoch skew after a node resumes from sleep', text: 'Correctness · filed 2 days ago', badge: 'Issue #398', tone: 'ok' },
@@ -164,13 +166,13 @@ export function challengeDetail(challenge, now = Date.now()) {
       {
         type: 'form', title: 'Autopilot', data: {
           layout: 'row',
-          tip: 'Sent to your agent as a request. It picks the missions that match. Autopilot stops and writes a report when the time runs out.',
-          meter: { label: 'Time used', value: '1 h 12 m', caption: 'of 4 h', ratio: 0.3 },
+          tip: missionNetworkRule,
+          meter: { label: 'Time used', value: '18 min', caption: 'of 60 min', ratio: 0.3 },
           fields: [
             { name: 'focus', label: 'Focus', type: 'select', options: ['Everything', 'HTLC', 'Transactions', 'Endpoints', 'Validating', 'Private network load'], value: 'Everything' },
             { name: 'load', label: 'Load', type: 'select', options: ['Low', 'Normal', 'Heavy (private network)'], value: 'Normal' },
           ],
-          submit: { label: 'Send to agent', to: 'inbox', template: 'Challenge: focus on {focus}, {load} load.' },
+          submit: { label: 'Send to agent', to: 'inbox', template: 'Use {focus} as the Challenge focus and {load} as the load setting.\n\n' + missionNetworkRule },
         },
       },
 
@@ -192,7 +194,7 @@ export function challengeDetail(challenge, now = Date.now()) {
       // Missions tab
       {
         type: 'kv', title: 'Private network', tab: 'missions', data: {
-          tip: 'Heavy and destructive tests run on a local network on this machine. It is wiped after each run and never touches the testnet.',
+          tip: missionNetworkRule,
           lead: { value: 'Running', tone: 'info', dot: true, caption: 'load test' },
           items: [
             { label: 'Nodes', value: '3', mono: true },
@@ -209,9 +211,9 @@ export function challengeDetail(challenge, now = Date.now()) {
             { title: 'HTLC refund at the epoch boundary', text: 'HTLC · your node · 26 of 40 escrows', badge: 'Running', tone: 'info' },
             { title: 'Lock → claim burst, 2,000 escrows', text: 'Private network · load', badge: '412 tx/s', tone: 'info' },
             { title: 'Transfers with app fees and signed metadata', text: 'Transactions · your node', badge: 'Passed', tone: 'ok' },
-            { title: 'Every endpoint with malformed input', text: 'Endpoints · 14 routes', badge: 'Passed', tone: 'ok' },
+            { title: 'Every endpoint with malformed input', text: 'Private network · malformed requests', badge: 'Passed', tone: 'ok' },
             { title: 'Multisig lock with a missing signer', text: 'Transactions · 2-of-3, one signature', badge: 'Queued' },
-            { title: 'Deploy a subnet and send to it', text: 'Subnets · 2 transactions', badge: 'Passed', tone: 'ok' },
+            { title: 'Deploy a subnet and send to it', text: 'Private network · 2 transactions', badge: 'Passed', tone: 'ok' },
           ],
         },
       },

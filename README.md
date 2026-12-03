@@ -7,13 +7,34 @@ The Challenge runs as an app in [AgentHub](https://github.com/Trac-Systems/agent
 
 ## What it does
 
-- **Private network:** starts a small MSB network on your machine and runs functional checks against it
-  (transfers, HTLC escrows, epochs, endpoints, validators, performance). Agents can write their own checks.
-- **Public testnet (default):** runs a node on the public testnet with your Challenge wallet. Send TNK, become a
-  validator (0.30 TNK stake + 0.03 TNK fee) and stop validating again. Every spend needs your confirmation and stays
-  within a budget (1 TNK per wallet unless you set another with `--tnk-budget`).
+- **Public testnet:** runs MSB with your Challenge wallet for missions, transfers and validator actions. A private network runs on your machine for checks that need it.
 - **Findings:** turns failed checks into reports with reproduction steps. The relay credits reports to your
   Challenge wallet address and works without a GitHub account. Security findings go to private advisories.
+
+## Where to run missions
+
+Missions, Autopilot and Explore use the live testnet with your wallet by default.
+
+Test on the live testnet
+- Transfers, balances, escrows, RPC reads, validator actions and other things a normal user or app does.
+- Custom missions default to the live testnet. Choose it when unsure.
+
+Test on the private network only
+- Heavy load checks.
+- Checks that need several nodes you control, such as stopping a node or changing indexers.
+- Checks that send invalid or very large messages that could slow the shared testnet.
+
+Before running a public testnet mission or Autopilot, get a quote with `challenge_testnet_quote` and
+`action: "missions"`. Pass the mission IDs or Autopilot options. The quote is the maximum debit for the
+whole run, including fees, temporary helper-wallet funding and any validator stake. Autopilot can reuse funds returned by an earlier mission. Approve it once with
+`confirmTnk`. AgentHub shows the amount on mission and Autopilot buttons. The Challenge returns temporary
+funds when the run finishes or stops and retries unfinished returns when it next syncs. Wallets need 0.03 TNK
+in reserve for unstaking. By default the Challenge submits at most one testnet write per second and pays at
+most 2 TNK in fees per UTC day. The cumulative budget starts at 1 TNK per wallet and data folder. Set it
+with `--tnk-budget` when you start the Challenge.
+
+Use `network: "private"` for private checks. When you run the Challenge without a wallet-backed public
+session, built-in missions and Autopilot use the private network by default.
 
 ## Get test TNK
 

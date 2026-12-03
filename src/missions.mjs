@@ -84,6 +84,12 @@ function timeBudget(seconds, minutes, max, fallback) {
   return time;
 }
 
+const testnetStopMessages = {
+  'tnk-budget': 'The remaining public testnet TNK budget cannot cover another selected mission.',
+  'daily-fee-cap': 'The public testnet daily fee cap has been reached.',
+  'return-pending': 'The Challenge is waiting for signed state before it can return temporary test TNK.',
+};
+
 const explorationSteps = 'Review challenge_findings, write a functional check for a suggested area with challenge_mission_write, then run it with challenge_mission_run and check challenge_status.';
 
 export class Missions {
@@ -194,8 +200,9 @@ export class Missions {
       const daily = coveredUnits(spending.dailyFeesRemaining);
       const liquid = coveredUnits(balance ?? spending.remaining);
       const requested = args.tnk === undefined ? coveredUnits(quote.total) : coveredUnits(args.tnk);
-      const debit = [coveredUnits(quote.total), requested, cumulative > fee ? cumulative - fee : 0n,
+      const available = [coveredUnits(quote.total), requested, cumulative > fee ? cumulative - fee : 0n,
         liquid > fee ? liquid - fee : 0n].reduce((a, b) => a < b ? a : b);
+      const debit = daily < fee || available < fee ? 0n : available;
       const fees = [coveredUnits(quote.fees), daily, debit].reduce((a, b) => a < b ? a : b);
       const temporary = coveredUnits(quote.temporary);
       Object.assign(quote, { total: tnk(debit), fees: tnk(fees), temporary: tnk(temporary < debit ? temporary : debit) });
@@ -252,7 +259,7 @@ export class Missions {
   #finish(job) {
     if (job.phase) {
       job.reason ??= job.controller.signal.aborted ? 'stopped' : job.signal.aborted ? 'time-budget' :
-        job.explore && job.remaining === 0n ? 'tnk-budget' : job.budgetReason ?? 'complete';
+        job.budgetReason ?? (job.explore && job.remaining === 0n ? 'tnk-budget' : 'complete');
       job.phase = 'finished';
       this.lastAutopilot = this.#progress(job);
       job.ready.resolve(this.lastAutopilot);
@@ -331,8 +338,10 @@ export class Missions {
     const next = job.waiting && !job.signal.aborted
       ? { instruction: explorationSteps, suggestedAreas, pluginTnkCap: tnk(job.remaining < job.pluginCap ? job.remaining : job.pluginCap) }
       : undefined;
+    const message = job.testnet && testnetStopMessages[job.reason];
     return { id: job.id, network: job.network, phase: job.phase, rounds: job.rounds, coverage: { ...job.coverage },
-      remainingSeconds, remainingTnk: tnk(job.remaining), ...(next && { next }), ...(job.reason && { reason: job.reason }) };
+      remainingSeconds, remainingTnk: tnk(job.remaining), ...(next && { next }), ...(job.reason && { reason: job.reason }),
+      ...(message && { message }) };
   }
 
   autopilotStatus() {
@@ -384,7 +393,9 @@ export class Missions {
     if (!job) return { stopped: false };
     job.controller.abort();
     await job.done.catch(error => { if (!job.signal.aborted) throw error; });
-    return { stopped: true, ...(job.testnet && { network: job.network, cleanupPending: Boolean(job.testnet.writes.mission) }) };
+    const cleanupPending = Boolean(job.testnet?.writes.mission);
+    return { stopped: true, ...(job.testnet && { network: job.network, cleanupPending }),
+      ...(cleanupPending && { message: testnetStopMessages['return-pending'] }) };
   }
 
   async #run(job, network, selected, options) {

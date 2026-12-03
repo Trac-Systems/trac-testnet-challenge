@@ -1,7 +1,7 @@
 # Trac Testnet Challenge — architecture (draft 2026-11-28)
 
-The Challenge runs standalone or in AgentHub. Wallet-backed sessions can use test TNK on the public beta. Walletless
-readers inspect public state and functional missions run on private loopback networks. Public findings can go to Trac-Systems/main_settlement_bus issues.
+The Challenge runs standalone or in AgentHub. Wallet-backed sessions use the public beta for ordinary missions,
+Autopilot and Explore. Walletless readers inspect public state. See [Where to run missions](../README.md#where-to-run-missions). Public findings can go to Trac-Systems/main_settlement_bus issues.
 Security findings use the private GitHub reporting workflow.
 
 Target: MSB v0.3.0-beta.5 (testnet channel `2222trac2network2msb2testnet2222`, bootstrap c184f4ad…; beta.3 nodes on the
@@ -51,7 +51,8 @@ standalone status command first without a data override. Set
 1. Start the app in AgentHub. On a fresh install choose **Create wallet** in **Deposit TNK** to connect the public testnet. A saved Challenge wallet connects at startup.
 2. Fund: faucet (https://faucet.trac.network, no wallet needed) → balance visible.
 3. Node syncs on the beta testnet → "Synced".
-4. Missions start through Autopilot or individually. The daemon can run a separate private loopback fixture while the public wallet stays connected. The fixture uses its own generated, locally funded wallet. Public balances and the spending budget come from the public node.
+4. Quote a mission or Autopilot run and confirm the maximum debit once. Public missions send signed testnet
+   transactions, then check signed state and the node's RPC. A private fixture uses an independent, locally funded wallet.
 5. To validate, save a whitelist request and give the wallet address to the testnet whitelist operator. After signed
    approval, confirm the 0.03 TNK fee and 0.30 TNK stake. Keep the session online while validating. Confirm a 0.03 TNK
    fee to stop validating and release the stake.
@@ -68,10 +69,11 @@ standalone status command first without a data override. Set
 | Private network | fresh-node sync, ordinary-validator publication | signed ledger matches across nodes and the requester verifies the publication proof |
 | Performance | transfer and HTLC ramps, validator catch-up, indexer changes, V1 refusals, sustained load | baseline confirmation latency and errors meet the limits, signed state agrees after recovery, and per-node resource growth stays within budget |
 
-Invariants are checked from the node's own state plus a second view (another tester's node or the public RPC), never by
-trusting one source.
+Public checks compare replicated signed state with the local node's RPC. The pinned MSB has no external public beta
+RPC configured. Private checks can compare independent nodes and control their replication.
 
-The ordinary-validator publication mission uses a disposable private network and a requester that has not replicated
+On the public testnet, the validator mission joins with a whitelisted wallet, publishes a signed transfer and leaves.
+The private version uses a disposable private network and a requester that has not replicated
 the validator’s writer manifest. On a reproduced rejection, the Challenge saves a draft with the mission command and evidence.
 MSB beta.5 (5e4539cb) includes that fix (PR #859), so the mission now passes and stays as a regression check.
 
@@ -90,10 +92,10 @@ starts the mission. Mission code is the tester's agent's own code and is deliber
 normal Node process with the Challenge's packages (`import 'trac-msb/...'` works), sockets and files, so it can find real
 bugs. The limits sit outside the code: each run gets its own temporary working directory (removed afterwards), a 4 GiB
 V8 heap limit, a 6 GiB resident-memory monitor and a wall-clock limit, and every kit action passes the daemon's TNK,
-write, peer and private-network checks.
-The daemon dispatches the kit's allow-listed actions over IPC. Each plugin can open a disposable loopback fixture.
-The daemon uses private-network identity checks, opaque prepared transfer handles, a submission rate limit, and the
-declared TNK, write, and peer limits. Each custom result retains the exact source and its SHA-256 hash.
+write, wallet and network checks.
+The daemon dispatches supported kit actions over IPC. The kit uses the selected network. A public run uses the
+Challenge wallet and up to two helper wallets. A private run can open a disposable loopback fixture. The daemon checks
+the network identity, rate and declared TNK and write limits. Prepared transfers use opaque handles. Each custom result retains the exact source and its SHA-256 hash.
 
 Autopilot runs the selected built-ins first. With Explore enabled, it then waits for the tester or coding agent to
 review findings, write a functional check in a low-coverage area, and run it. The same autopilot time and TNK budget
@@ -137,7 +139,11 @@ a public mainnet RPC, so the Challenge skips the external comparison for the bet
   the cap while retaining the amount already reserved. Joining also requires budget room for the 0.03 TNK exit fee.
   A validating wallet's transfers preserve the same fee in the budget and in its liquid balance. Keep at least 0.03 TNK
   liquid to leave, including after funding a join with exactly 0.33 TNK.
-- The daemon records the hash and reserves the entire debit immediately before submission. A lost response can still
+- Public mission quotes cover network fees and temporary funds. The Challenge charges fees to the cumulative budget,
+  keeps 0.03 TNK liquid for unstaking and holds temporary TNK until it can return it. It records pending transactions,
+  escrows, validator stake and helper wallets in the spending ledger, and resumes unfinished returns once the node syncs.
+  The same ledger limits the tester to one write per second and 2 TNK of fees per UTC day by default.
+- For manual wallet actions, the daemon records the hash and reserves the entire debit immediately before submission. A lost response can still
   lead to signed confirmation. The last receipt per action appears in `status.spending.transactions`. A pending
   receipt remains charged and blocks a new transaction of that action until signed confirmation, or until the tester
   explicitly acknowledges the pending hash as `previousTx` and approves a new debit. Check the original hash via
@@ -151,10 +157,11 @@ a public mainnet RPC, so the Challenge skips the external comparison for the bet
 - Network allow-list: beta testnet and the private network only. Mainnet and the Trac mainnet indexers are refused in the
   tools (network id + bootstrap check before any write).
 - Private Challenge sessions enforce mission submission rates and mission time and TNK budgets.
-- Autopilot and the mission tools pass only private fixtures to mission code. Direct public wallet tools, public RPC
-  reads and Deposit TNK continue using the public node while a private fixture is up. Direct HTLC tools require
-  standalone private mode.
-- The manifests declare money-moving tools as `moneyTools` for AgentHub approvals. Validator panels carry the exact testnet amounts.
+- Public testnet missions share the wallet's spending ledger with manual tools. An active public run excludes manual
+  submissions. Direct public wallet tools, public RPC reads and Deposit TNK continue using the public node while a private
+  fixture is up. Direct HTLC tools require standalone private mode.
+- The manifests declare money-moving tools as `moneyTools` for AgentHub approvals. Mission, Autopilot and validator
+  controls carry the exact testnet amounts.
 - Findings require reproduction steps. Explore files eligible public findings automatically. Security-class findings
   use the private reporting workflow.
 - Filing uses the tester's own `gh` login (no shared token).
