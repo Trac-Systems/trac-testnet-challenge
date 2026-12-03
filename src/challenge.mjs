@@ -5,7 +5,8 @@ import { checkEndpoints } from './endpoints.mjs';
 import { Findings } from './findings.mjs';
 import { Missions } from './missions.mjs';
 import { maxWaitSeconds, testnetFaucet } from './mission-options.mjs';
-import { nodeStatus, sampleSync, SYNC_SAMPLE_MS, startBetaReader, startBetaWallet, validatorStatus, walletStatus } from './node.mjs';
+import { frozenStatus, frozenWarning, nodeDetails, nodeHealth, nodeStatus, RECOVER_MS, RECOVERY_GAP_MS,
+  sampleSync, SYNC_SAMPLE_MS, startBetaReader, startBetaWallet, validatorStatus, walletStatus } from './node.mjs';
 import { panels } from './panels.mjs';
 import { PrivateNetwork } from './private-network.mjs';
 import { networkMode } from './rails.mjs';
@@ -20,6 +21,7 @@ import { fileWhitelistRequest, whitelistIssues } from './whitelist-requests.mjs'
 // After a whitelist request with the user's 0.33 TNK consent, check this often and join once whitelisted.
 export const AUTO_JOIN_MS = 60_000;
 const SUBMIT_GRACE_MS = 10 * 60_000;
+const NODE_LOG_MS = 60_000;
 
 function waitBudget(seconds) {
   if (seconds !== undefined && (!Number.isInteger(seconds) || seconds < 1 || seconds > maxWaitSeconds)) {
@@ -29,7 +31,8 @@ function waitBudget(seconds) {
 }
 
 /** A one-line answer for "Check again" (the hub shows the tool's message; without one it said "The app ran the tool"). */
-export function whitelistMessage({ state, stake, request }) {
+export function whitelistMessage({ state, stake, request, frozen }) {
+  if (frozen) return 'The local whitelist view may be out of date. The Challenge reconnects the node automatically.';
   const join = request?.joinWhenWhitelisted;
   if (state === 'indexer') return 'This wallet is an indexer.';
   if (state === 'validator') return 'This wallet is a validator (stake ' + stake + ' TNK).';
@@ -51,13 +54,21 @@ export class Challenge {
   #closing = false;
   #autoJoinTimer = null;
   #syncTimer = null;
-  #autoJoinBusy = false;
+  #autoJoinRun = null;
+  #lastHealth;
+  #lastHealthLog;
+  #lastReads = {};
+  #recoveryQueued = false;
+  #lastRecovery;
+  #recoveries = { count: 0, lastAt: null, lastResult: null };
+  #testnetWritePending = false;
 
   constructor(data, mode, { gh, issueClient, whitelistClient, relay, autoJoinMs = AUTO_JOIN_MS, log = () => {}, readOnly = false, tnkBudget,
-    openTestnetWallet = startBetaWallet, assertTestnetNetwork } = {}) {
+    logMsb = () => {}, openTestnetReader = startBetaReader, openTestnetWallet = startBetaWallet, assertTestnetNetwork } = {}) {
     this.data = data;
     this.mode = networkMode(mode);
     this.log = log;
+    this.logMsb = logMsb;
     this.startedAt = new Date().toISOString();
     this.walletStore = new WalletStore(data);
     // Test runs (node --test sets NODE_TEST_CONTEXT) never reach the live filing service unless a test passes a relay.
@@ -76,17 +87,21 @@ export class Challenge {
     this.writes = null;
     this.readOnly = readOnly;
     this.tnkBudget = tnkBudget;
+    this.openTestnetReader = openTestnetReader;
     this.openTestnetWallet = openTestnetWallet;
     this.assertTestnetNetwork = assertTestnetNetwork;
   }
 
-  get localNode() { return this.mode === 'testnet' ? this.testnet?.node : this.network?.primary; }
+  get localNode() {
+    if (this.mode !== 'testnet') return this.network?.primary;
+    return this.#recoveries.lastResult === 'reconnecting' || this.#recoveries.lastResult === 'failed' ? null : this.testnet?.node;
+  }
 
   get rpc() { return this.mode === 'testnet' ? this.testnet?.rpc : this.network?.rpc; }
 
   async start({ onReader = () => {} } = {}) {
     this.#syncTimer ??= setInterval(() => {
-      try { sampleSync(this.localNode); } catch {}
+      try { this.#sampleNode(); } catch {}
     }, SYNC_SAMPLE_MS);
     this.#syncTimer.unref?.();
     await this.missions.load();
@@ -102,7 +117,8 @@ export class Challenge {
       if (this.tnkBudget !== undefined) throw new Error('A TNK budget requires a wallet-backed public testnet session.');
       this.testnetSession = 'reader';
       onReader();
-      this.testnet = await startBetaReader(this.data);
+      this.testnet = await this.openTestnetReader(this.data);
+      this.#sampleNode();
       return;
     }
     this.testnetSession = 'setup';
@@ -117,6 +133,7 @@ export class Challenge {
       this.testnet = session;
       this.writes = writes;
       this.testnetSession = 'wallet';
+      this.#sampleNode();
       this.#armAutoJoin();
     } catch (error) {
       await session.close();
@@ -138,9 +155,9 @@ export class Challenge {
 
   async status() {
     const [node, wallet, validator, findings, issueUsage, spending] = await Promise.all([
-      this.#nodeStatus(), walletStatus(this.localNode, this.address),
+      this.#nodeStatus(), this.#wallet(),
       this.#validator(), this.findings.list(), this.findings.autoStatus(this.missions.settings.autoIssueDailyLimit),
-      this.writes?.status(),
+      this.writes?.status({ readNode: this.#canReadTestnet() }),
     ]);
     const privateNetwork = this.#networkStatus();
     const active = this.missions.status();
@@ -157,12 +174,113 @@ export class Challenge {
   }
 
   async #nodeStatus() {
-    const node = await nodeStatus(this.localNode, this.mode, this.rpc);
-    return this.mode === 'testnet' ? { ...node, testnetSession: this.testnetSession } : node;
+    if (this.mode !== 'testnet') return nodeStatus(this.localNode, this.mode, this.rpc);
+    const health = this.#testnetHealth();
+    const details = await this.#testnetDetails(health);
+    return { ...health, ...details, testnetSession: this.testnetSession, recoveries: this.#recoveries };
+  }
+
+  #testnetDetails(health) {
+    return this.#readTestnet('node', node => nodeDetails(node, 'testnet', health.signed), { epoch: null });
+  }
+
+  #testnetHealth(now = Date.now()) {
+    const node = this.localNode;
+    if (node) return this.#lastHealth = nodeHealth(node, 'testnet', this.rpc, now);
+    if (!this.#lastHealth?.frozen) return nodeHealth(null, 'testnet', this.rpc, now);
+    const frozen = frozenStatus(Date.parse(this.#lastHealth.frozen.since), now);
+    const retry = this.#recoveries.lastResult === 'failed' ? ' The last reconnect failed. The Challenge will try again.' : '';
+    return { ...this.#lastHealth, peers: 0, replication: { ...this.#lastHealth.replication, connections: 0 },
+      frozen, warning: frozenWarning(frozen) + retry };
+  }
+
+  #sampleNode() {
+    if (this.mode !== 'testnet') {
+      sampleSync(this.localNode);
+      return;
+    }
+    if (!this.testnet) return;
+    const now = Date.now();
+    let health;
+    try { health = this.#testnetHealth(now); } catch { return; }
+    if (this.#lastHealthLog === undefined || now - this.#lastHealthLog >= NODE_LOG_MS) {
+      this.#lastHealthLog = now;
+      const { peers: connections, signed: confirmed, unsigned: unconfirmed, replication, frozen = null } = health;
+      const { state = null, systemLength = null, systemSignedLength = null } = replication?.stall ?? {};
+      this.logMsb('INFO', 'Testnet node ' + JSON.stringify({
+        connections, confirmed, unconfirmed, stallGuard: { state, systemLength, systemSignedLength },
+        frozen, recoveries: this.#recoveries,
+      }));
+      // Keep the last readable signed data even when nobody has opened the panels yet.
+      if (this.#canReadTestnet()) void Promise.allSettled([this.#testnetDetails(health), this.#wallet(), this.#validatorOnNode()]);
+    }
+    if (this.#recoveryQueued || !this.#shouldRecover(health, now)) return;
+    this.#recoveryQueued = true;
+    void this.#exclusive(() => this.#recoverTestnet()).catch(() => {}).finally(() => { this.#recoveryQueued = false; });
+  }
+
+  #shouldRecover({ frozen }, now) {
+    return !this.#closing && (this.#lastRecovery === undefined || now - this.#lastRecovery >= RECOVERY_GAP_MS) &&
+      (this.#recoveries.lastResult === 'failed' || (frozen && now - Date.parse(frozen.since) >= RECOVER_MS));
+  }
+
+  async #recoverTestnet() {
+    const now = Date.now();
+    if (!this.#shouldRecover(this.#testnetHealth(now), now)) return;
+    this.#lastRecovery = now;
+    const attempt = { count: this.#recoveries.count + 1, lastAt: new Date(now).toISOString() };
+    this.#recoveries = { ...attempt, lastResult: 'reconnecting' };
+    try {
+      await this.testnet.restart();
+      this.writes?.useNode(this.testnet.node);
+      this.#recoveries = { ...attempt, lastResult: 'reconnected' };
+      this.#autoJoinRun = null;
+      this.logMsb('INFO', 'Reconnected the testnet node.');
+    } catch (error) {
+      this.#recoveries = { ...attempt, lastResult: 'failed' };
+      this.logMsb('ERROR', 'Could not reconnect the testnet node.', error);
+    }
+  }
+
+  #canReadTestnet() {
+    return Boolean(this.localNode && !this.#lastHealth?.frozen);
+  }
+
+  async #readTestnet(key, read, fallback) {
+    const node = this.localNode;
+    if (this.mode !== 'testnet') return read(node);
+    const previous = this.#lastReads[key] ??= {};
+    if (this.#canReadTestnet()) {
+      if (previous.node !== node || !previous.pending) {
+        previous.node = node;
+        previous.pending = Promise.resolve().then(() => read(node));
+      }
+      const pending = previous.pending;
+      try {
+        const value = await pending;
+        if (node === this.localNode) {
+          previous.value = value;
+          return value;
+        }
+      } catch (error) {
+        if (node === this.localNode && this.#canReadTestnet()) throw error;
+      } finally {
+        if (previous.pending === pending) previous.pending = null;
+      }
+    }
+    return previous.value ?? fallback;
+  }
+
+  #wallet() {
+    return this.#readTestnet('wallet', node => walletStatus(node, this.address), { address: this.address, balance: null, unit: 'TNK' });
+  }
+
+  #validatorOnNode() {
+    return this.#readTestnet('validator', node => validatorStatus(node, this.address), { state: 'none', stake: '0' });
   }
 
   async #validator() {
-    const state = await validatorStatus(this.localNode, this.address);
+    const state = await this.#validatorOnNode();
     if (state.state === 'none' && this.address && this.mode === 'private') {
       const queue = await readJson(this.whitelistQueue, []);
       if (queue.some(item => item.address === this.address)) return { ...state, state: 'requested' };
@@ -252,7 +370,19 @@ export class Challenge {
 
   #publicWrites() {
     if (!this.writes) throw new Error('Start a wallet-backed public testnet session before using test TNK.');
+    if (!this.localNode) throw new Error('The Challenge is reconnecting the testnet node.');
     return this.writes;
+  }
+
+  async #submitTestnet(action, args) {
+    const writes = this.#publicWrites();
+    if (this.#testnetWritePending || writes.busy) throw new Error('A public testnet write is already in progress.');
+    this.#testnetWritePending = true;
+    try {
+      return await this.#mutate(() => this.#publicWrites().submit(action, args), { duringMission: true });
+    } finally {
+      this.#testnetWritePending = false;
+    }
   }
 
   async #requestTestnetWhitelist(args = {}) {
@@ -298,36 +428,46 @@ export class Challenge {
   async autoJoinTick() { return this.#autoJoinTick(); }
 
   async #autoJoinTick() {
-    if (this.#autoJoinBusy || this.#closing) return;
-    this.#autoJoinBusy = true;
+    if (this.#autoJoinRun || this.#closing) return;
+    const run = Symbol();
+    this.#autoJoinRun = run;
     try {
       const request = await readJson(this.testnetWhitelist);
+      if (this.#autoJoinRun !== run) return;
       if (request?.version !== 2 || request.address !== this.address || !request.joinWhenWhitelisted ||
         request.join?.status === 'joined') {
         this.#stopAutoJoin();
         return;
       }
-      const at = new Date().toISOString();
-      const { state } = await validatorStatus(this.localNode, this.address);
-      if (state === 'validator' || state === 'indexer') {
-        await writeJson(this.testnetWhitelist, { ...request, join: { ...request.join, status: 'joined', at } });
-        this.log('Joined the public testnet as a validator.');
-        this.#stopAutoJoin();
-        return;
-      }
-      if (state !== 'whitelisted' || !this.writes) return;
-      if (request.join?.status === 'submitted' && Date.now() - Date.parse(request.join.at) < SUBMIT_GRACE_MS) return;
-      try {
-        const receipt = await this.writes.submit('become_validator', { confirmTnk: request.confirmTnk });
-        await writeJson(this.testnetWhitelist, { ...request, join: { status: 'submitted', at, ...(receipt?.tx && { tx: receipt.tx }) } });
-        this.log('Whitelisted: sent the validator join (' + request.confirmTnk + ' TNK).');
-      } catch (error) {
-        await writeJson(this.testnetWhitelist, { ...request, join: { status: 'waiting', at, message: error.message } });
-      }
+      if (!this.#canReadTestnet()) return;
+      const node = this.localNode;
+      const { state } = await validatorStatus(node, this.address);
+      if (!['validator', 'indexer', 'whitelisted'].includes(state)) return;
+      await this.#mutate(async () => {
+        if (node !== this.localNode || !this.#canReadTestnet()) return;
+        // A request can change while the signed read or another mutation is in progress.
+        const current = await readJson(this.testnetWhitelist);
+        if (current?.version !== 2 || current.address !== this.address || !current.joinWhenWhitelisted || current.join?.status === 'joined') return;
+        const at = new Date().toISOString();
+        if (state === 'validator' || state === 'indexer') {
+          await writeJson(this.testnetWhitelist, { ...current, join: { ...current.join, status: 'joined', at } });
+          this.log('Joined the public testnet as a validator.');
+          this.#stopAutoJoin();
+          return;
+        }
+        if (!this.writes || (current.join?.status === 'submitted' && Date.now() - Date.parse(current.join.at) < SUBMIT_GRACE_MS)) return;
+        try {
+          const receipt = await this.writes.submit('become_validator', { confirmTnk: current.confirmTnk });
+          await writeJson(this.testnetWhitelist, { ...current, join: { status: 'submitted', at, ...(receipt?.tx && { tx: receipt.tx }) } });
+          this.log('Whitelisted: sent the validator join (' + current.confirmTnk + ' TNK).');
+        } catch (error) {
+          await writeJson(this.testnetWhitelist, { ...current, join: { status: 'waiting', at, message: error.message } });
+        }
+      }, { duringMission: true });
     } catch {
       // A failed status read is retried at the next tick.
     } finally {
-      this.#autoJoinBusy = false;
+      if (this.#autoJoinRun === run) this.#autoJoinRun = null;
     }
   }
 
@@ -359,7 +499,7 @@ export class Challenge {
       case 'status': return this.status();
       case 'notes': return { notes: await this.#notes(50) };
       case 'note_add': return this.#exclusive(() => this.#addNote(args.text));
-      case 'wallet': return walletStatus(this.localNode, this.address);
+      case 'wallet': return this.#wallet();
       case 'wallet_create':
       case 'wallet_import':
         return this.#mutate(() => this.#changeWallet(name, args), { duringMission: this.mode === 'testnet' });
@@ -367,26 +507,33 @@ export class Challenge {
         return this.mode === 'testnet' ? { available: true, url: testnetFaucet }
           : { available: false, message: 'The private admin funds Challenge wallets.' };
       case 'node_status': return this.#nodeStatus();
-      case 'epochs':
-        if (!this.localNode) throw new Error('Start a Challenge node first.');
-        return { epoch: await this.localNode.getCurrentEpoch(), consensus: await this.localNode.getConsensusConfig() };
+      case 'epochs': {
+        const node = this.localNode;
+        if (!node) throw new Error('Start a Challenge node first.');
+        return { epoch: await node.getCurrentEpoch(), consensus: await node.getConsensusConfig() };
+      }
       case 'endpoints_check':
         if (!this.localNode) throw new Error('Start a Challenge node first.');
         return checkEndpoints(this.localNode, this.rpc, {
           ...(this.mode === 'private' && this.missions.artifacts), address: this.address,
         });
       case 'validator_status': return this.#validator();
-      case 'check_whitelist': return this.#validator().then(state => ({ ...state, message: whitelistMessage(state) }));
+      case 'check_whitelist': {
+        const frozen = this.mode === 'testnet' && this.#testnetHealth().frozen;
+        const state = await this.#validator();
+        const result = { ...state, ...(frozen && { frozen }) };
+        return { ...result, message: whitelistMessage(result) };
+      }
       case 'request_whitelist':
       case 'validator_request_whitelist': return this.#mutate(() =>
         this.mode === 'testnet' ? this.#requestTestnetWhitelist(args) : this.#requestWhitelist(), { duringMission: this.mode === 'testnet' });
       case 'become_validator':
-      case 'validator_join': return this.mode === 'testnet' ? this.#publicWrites().submit('become_validator', args)
+      case 'validator_join': return this.mode === 'testnet' ? this.#submitTestnet('become_validator', args)
         : this.#mutate(() => this.#changeValidator(args, true));
       case 'unstake':
-      case 'validator_leave': return this.mode === 'testnet' ? this.#publicWrites().submit('unstake', args)
+      case 'validator_leave': return this.mode === 'testnet' ? this.#submitTestnet('unstake', args)
         : this.#mutate(() => this.#changeValidator(args, false));
-      case 'transfer': return this.mode === 'testnet' ? this.#publicWrites().submit('transfer', args)
+      case 'transfer': return this.mode === 'testnet' ? this.#submitTestnet('transfer', args)
         : this.#mutate(() => transfer(this.#private(), args));
       case 'testnet_quote': return this.#publicWrites().quote(args.action, args);
       case 'htlc_lock':
@@ -457,6 +604,8 @@ export class Challenge {
     this.#stopAutoJoin();
     clearInterval(this.#syncTimer);
     this.#syncTimer = null;
+    // Cancel a submission before waiting for its place in the mutation queue.
+    void this.writes?.close();
     await this.#exclusive(async () => {
       const drainingWrites = this.writes?.close();
       try {

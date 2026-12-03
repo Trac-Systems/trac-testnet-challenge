@@ -108,7 +108,7 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
   // A private Challenge has no node until its network starts; that is not an outage.
   const notStarted = !online && node.network === 'private' && !privateNetwork.running;
   const nodeLead = node.warning ? {
-    value: 'No peers found', dot: true, tone: 'warn', caption: node.warning,
+    value: node.frozen ? 'Testnet data stalled' : 'No peers found', dot: true, tone: 'warn', caption: node.warning,
   } : {
     value: node.synced ? 'Synced' : online ? 'Syncing' : walletSetup ? 'Wallet setup' : notStarted ? 'Not started' : 'Offline', dot: true,
     tone: node.synced ? 'ok' : notStarted || walletSetup ? 'info' : 'warn',

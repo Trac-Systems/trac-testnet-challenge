@@ -55,6 +55,8 @@ test('Check again answers in words for every whitelist state', async () => {
   assert.match(whitelistMessage({ state: 'requested', request: { link: 'https://github.com/x' } }), /not sent yet.*https:\/\/github\.com\/x/);
   assert.match(whitelistMessage({ state: 'whitelisted', request: { joinWhenWhitelisted: true, join: { status: 'waiting', message: 'budget is too low' } } }), /waiting: budget is too low/);
   assert.match(whitelistMessage({ state: 'validator', stake: '0.3' }), /validator \(stake 0\.3 TNK\)/);
+  assert.equal(whitelistMessage({ state: 'requested', request: { url }, frozen: { minutes: 5 } }),
+    'The local whitelist view may be out of date. The Challenge reconnects the node automatically.');
 });
 
 test('unrun load tests read as optional, not idle', () => {

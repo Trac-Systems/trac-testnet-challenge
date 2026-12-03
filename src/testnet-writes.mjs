@@ -29,6 +29,14 @@ export class TestnetWrites {
     this.path = join(data, 'testnet-spending.json');
   }
 
+  get busy() { return Boolean(this.#inFlight); }
+
+  useNode(node) {
+    this.assertNetwork(node);
+    if (node.wallet.address !== this.address) throw new Error('The reconnected node uses a different Challenge wallet.');
+    this.node = node;
+  }
+
   async open(budget) {
     const saved = await readJson(this.path);
     if (saved && saved.address !== this.address) {
@@ -53,12 +61,12 @@ export class TestnetWrites {
     return receipt;
   }
 
-  async status() {
+  async status({ readNode = true } = {}) {
     const { cap, used, transactions } = this.#ledger;
     return { cap, used, remaining: tnk(amountInUnits(cap, { allowZero: true }) - amountInUnits(used, { allowZero: true })),
-      unit: 'TNK', busy: Boolean(this.#inFlight), localWriter: this.node.state.isWritable(),
+      unit: 'TNK', busy: this.busy, localWriter: readNode && this.node.state.isWritable(),
       transactions: Object.fromEntries(await Promise.all(Object.entries(transactions).map(async ([action, receipt]) =>
-        [action, await this.#receipt(receipt)]))) };
+        [action, readNode ? await this.#receipt(receipt) : receipt]))) };
   }
 
   async #plan(action, args) {
