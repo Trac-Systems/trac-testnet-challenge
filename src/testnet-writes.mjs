@@ -64,8 +64,13 @@ export class TestnetWrites {
     return { ...ledger, lastWriteAt: this.now(), daily: { day, fees: tnk(fees + fee) } };
   }
 
-  async saveMission(mission) {
-    await this.#save({ ...this.#ledger, mission });
+  async saveMission(mission, { returnedTx } = {}) {
+    const ledger = { ...this.#ledger, mission };
+    if (returnedTx) {
+      const previous = ledger.lastMissionReturn?.run === mission.id ? ledger.lastMissionReturn.txIds : [];
+      ledger.lastMissionReturn = { run: mission.id, txIds: [...previous, returnedTx].slice(-100) };
+    }
+    await this.#save(ledger);
   }
 
   async sendMission(mission, fee, send, signal, check) {
@@ -129,6 +134,7 @@ export class TestnetWrites {
     const { cap, used, transactions } = this.#ledger;
     return { cap, used, remaining: tnk(this.remaining), dailyFeesRemaining: tnk(this.feesRemaining),
       ...(this.mission && { mission: { id: this.mission.id, cleanupPending: true } }),
+      ...(this.#ledger.lastMissionReturn && { lastMissionReturn: this.#ledger.lastMissionReturn }),
       unit: 'TNK', busy: this.busy, localWriter: readNode && this.node.state.isWritable(),
       transactions: Object.fromEntries(await Promise.all(Object.entries(transactions).map(async ([action, receipt]) =>
         [action, readNode ? await this.#receipt(receipt) : receipt]))) };

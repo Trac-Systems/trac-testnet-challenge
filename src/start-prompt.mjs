@@ -14,7 +14,7 @@ Then repeat until the autopilot reports that its time or TNK budget is used up:
 4. Choose an area from \`suggestedAreas\` (least covered first), or go deeper on your most interesting earlier result.
 5. Write one sentence: the expectation you are checking ("when X happens, the network should do Y").
 6. Save one mission for exactly that expectation with \`challenge_mission_write\` (read the format with \`challenge_mission_guide\` first if you have not yet). Give it a clear pass/fail check and a small budget. Keep it short.
-7. Run it with \`challenge_mission_run\` and \`waitSeconds: 300\`. Read the result summary only.
+7. Run it with \`challenge_mission_run\` and \`waitSeconds: 300\`. If the wait ends before the mission does, check \`challenge_mission_show\` for its result. Read the result summary only.
 8. If it failed in a way you did not expect, run it once more to confirm, reduce it to the smallest version that still fails, and record it with \`challenge_finding_create\` (the expectation, the steps, the mission ID and the run ID).
 9. Save one short line about what you learned with \`challenge_note_add\`. Go back to step 4.
 

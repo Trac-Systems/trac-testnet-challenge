@@ -194,7 +194,8 @@ export class TestnetMissions {
     if (lock) locks = [...locks, lock];
     if (settle) locks = locks.filter(id => id !== settle);
     const { pending, ...rest } = run;
-    await this.writes.saveMission({ ...rest, locks, leave: leave ?? rest.leave });
+    await this.writes.saveMission({ ...rest, locks, leave: leave ?? rest.leave },
+      { returnedTx: pending.cleanup ? pending.tx : undefined });
   }
 
   #assertAccepted(receipt) {

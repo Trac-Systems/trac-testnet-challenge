@@ -50,7 +50,12 @@ export async function testnetRequest(rpc, path, signal, fetcher = fetch) {
 export async function waitForTestnet(label, check, timeout, signal) {
   const limit = AbortSignal.timeout(timeout);
   const combined = signal ? AbortSignal.any([signal, limit]) : limit;
-  return waitFor(label, () => abortableRead(check, combined), { timeout, signal: combined });
+  try {
+    return await waitFor(label, () => abortableRead(check, combined), { timeout, signal: combined });
+  } catch (error) {
+    if (limit.aborted && !signal?.aborted) throw new Error('Timed out waiting for ' + label + '.');
+    throw error;
+  }
 }
 
 async function abortableRead(check, signal) {
@@ -78,11 +83,11 @@ export async function prepareTestnetBroadcast(node, payload, signal) {
   // The network envelope uses the connected node's identity. The operation has its own wallet signature.
   // Send once through MSB's V1 session so a retry cannot exceed the Challenge's submission limit.
   const manager = node.network.validatorConnectionManager;
-  const peer = await waitForTestnet('a public testnet validator connection', () => manager.connectedPeers().find(key => {
+  const peer = await waitForTestnet('a V1 validator connection on the public testnet', () => manager.connectedPeers().find(key => {
     const protocol = manager.getConnection(key)?.protocolSessions.validator;
     return protocol && protocol.preferredProtocol === protocol.supportedProtocols.V1 &&
       publicKeyToAddress(key, node.config) !== payload.address;
-  }), node.config.messageValidatorResponseTimeout, signal);
+  }), node.config.bootstrapTimeout, signal);
   const normalized = normalizeMessageByOperationType(payload, node.config);
   const request = await networkMessageFactory(node.wallet, node.config)
     .buildBroadcastTransactionRequest(generateUUID(), encodeApplyOperation(normalized), NETWORK_CAPABILITIES);

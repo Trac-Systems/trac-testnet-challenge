@@ -370,6 +370,7 @@ test('a pending transaction reports signed sync state and returns its helper fun
   await resumed.start();
   await waitFor('the helper wallet sweep', async () => !(await readJson(join(fake.data, 'testnet-spending.json'))).mission);
   assert.equal(fake.sent.length, 2);
+  assert.deepEqual((await resumed.status()).spending.lastMissionReturn, { run: result.run, txIds: [fake.sent[1].tx] });
   assert.equal(fake.funds.get(fake.sent[0].payload.tro.to), 0n);
   assert.equal(fake.funds.get(fake.address), units('2.94'));
 });
