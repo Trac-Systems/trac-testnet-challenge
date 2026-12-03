@@ -343,6 +343,13 @@ test('mission waits return a fresh result and allow other control calls during a
   assert.equal(queued.status.id, progress.id);
   assert.equal(queued.result.run, progress.id);
   assert.equal(queued.result.state, 'pass');
+  // Repeat runs in the same session must each wait for their own new result, never return an earlier one.
+  const second = await call('mission_run', { id, waitSeconds: 5 });
+  const third = await call('mission_run', { id, waitSeconds: 5 });
+  assert.equal(third.result.run, progress.id);
+  assert.notDeepEqual(second.result, queued.result);
+  assert.notDeepEqual(third.result, second.result);
+  assert.notDeepEqual(third.result, queued.result);
 
   await call('mission_write', { id, source: source(id, 'await new Promise(resolve => setTimeout(resolve, 10_000));') });
   const waiting = call('mission_run', { id, waitSeconds: 1 });

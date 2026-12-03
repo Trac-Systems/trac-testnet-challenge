@@ -419,7 +419,7 @@ export class Challenge {
           if (this.#closing) throw new Error('The Challenge is stopping.');
           if (typeof args.id !== 'string') throw new Error('Choose a listed mission.');
           const network = this.#missionNetwork();
-          const previous = wait && this.missions.results.find(result => result.mission === args.id);
+          const previous = new Set(wait ? this.missions.results.filter(result => result.mission === args.id) : []);
           const status = this.missions.active ? this.missions.queuePlugin(args) : this.missions.start(network, args);
           return { status, previous };
         });

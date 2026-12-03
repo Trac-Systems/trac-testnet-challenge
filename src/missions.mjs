@@ -237,7 +237,7 @@ export class Missions {
   }
 
   waitForResult(status, id, previous, seconds) {
-    return waitForValue(seconds, () => this.results.find(result => result.mission === id && result.run === status.id && result !== previous));
+    return waitForValue(seconds, () => this.results.find(result => result.mission === id && result.run === status.id && !previous.has(result)));
   }
 
   queuePlugin({ id, seconds, minutes, tnk: amount, writesPerSecond, long, p95Ms, errorPercent }) {
