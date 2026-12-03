@@ -55,6 +55,8 @@ export async function run(kit) {
 }
 ```
 
+The run fails when `run` returns `ok: false` or throws, and passes otherwise. Return a small object with the values you checked; it is saved as the result's evidence.
+
 Run it with `challenge mission run self-transfer-rpc` and inspect results with `challenge mission show self-transfer-rpc`. Use `challenge_mission_delete` to remove a saved module. Results retain the source and hash used for the run.
 
 The kit also exposes `node(peer)`, `balance(peer, address?)`, `epochs(peer?)`, `restart(peer?)`, `checkEndpoints()`, `transfer(args)`, `htlcLock(args)`, `htlcClaim(args)`, `htlcRefund(args)`, `getHtlc(id, peer?)`, `deploySubnet(args?)`, `subnet(bootstrap, peer?)`, and `resultCodes`. Use the corresponding Challenge transfer and HTLC arguments. For an HTLC lock, optional `metadata` is hex and optional `cosigners` are funded peer numbers. Use `kit.network.status()` and `kit.network.down()` to check fixture lifecycle.

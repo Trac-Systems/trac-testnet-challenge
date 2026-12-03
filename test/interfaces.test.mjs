@@ -89,6 +89,12 @@ test('MCP returns the same start instructions as a prompt and a read tool', asyn
   assert.equal(tools.find(tool => tool.name === 'challenge_start_prompt').annotations.readOnlyHint, true);
   const answer = await client.callTool({ name: 'challenge_start_prompt' });
   assert.deepEqual(JSON.parse(answer.content[0].text), { prompt: START_PROMPT });
+  assert.match(START_PROMPT, /challenge_mission_guide/);
+  const guide = JSON.parse((await client.callTool({ name: 'challenge_mission_guide' })).content[0].text).guide;
+  assert.match(guide, /^## Write your own mission/);
+  assert.match(guide, /export async function run\(kit\)/);
+  assert.match(guide, /`ok: false`/);
+  assert.doesNotMatch(guide, /\n## /);
 });
 
 test('Challenge notes are private, bounded, and available when a session resumes', async t => {

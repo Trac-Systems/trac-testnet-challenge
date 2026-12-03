@@ -3,7 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { callControl } from './control.mjs';
 import { maxWaitSeconds } from './mission-options.mjs';
-import { START_PROMPT } from './start-prompt.mjs';
+import { missionGuide, START_PROMPT } from './start-prompt.mjs';
 import { challengeVersion } from './versions.mjs';
 
 const string = { type: 'string' };
@@ -24,6 +24,7 @@ const startPrompt = {
 const specs = [
   ['status', 'Read the Challenge status.', {}, [], 'read'],
   ['start_prompt', 'Read the instructions for running the Challenge continuously.', {}, [], 'read'],
+  ['mission_guide', 'Read how to write a custom mission: module format, kit methods and how pass or fail is decided.', {}, [], 'read'],
   ['notes', 'Read your latest 50 Challenge notes, newest last.', {}, [], 'read'],
   ['note_add', 'Save a short note for a future Challenge session.', { text: { type: 'string', minLength: 1, maxLength: 300 } }, ['text'], 'local'],
   ['wallet', 'Read the wallet address and confirmed balance.', {}, [], 'read'],
@@ -111,7 +112,9 @@ export function makeMcp(call) {
             typeof value === schema.type;
         if (!valid || (schema.pattern && !new RegExp(schema.pattern).test(value))) throw new Error('Check the value of ' + key + '.');
       }
-      const result = tool.name === 'challenge_start_prompt' ? { prompt: START_PROMPT } : await call(tool.name.slice(toolPrefix.length), args);
+      const result = tool.name === 'challenge_start_prompt' ? { prompt: START_PROMPT }
+        : tool.name === 'challenge_mission_guide' ? { guide: await missionGuide() }
+        : await call(tool.name.slice(toolPrefix.length), args);
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: error.message }] };
