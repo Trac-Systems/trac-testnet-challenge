@@ -207,3 +207,33 @@ test('a failed reader reopen preserves readable status, the store and the RPC po
     await challenge.close();
   }
 });
+
+test('a node that never finishes reconnecting is reported as failed instead of reconnecting forever', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: start });
+  const data = await scratchDirectory(t);
+  const logs = [];
+  let starts = 0;
+  const challenge = new Challenge(data, 'testnet', {
+    readOnly: true,
+    reconnectLimitMs: 200,
+    logMsb: (...entry) => logs.push(entry),
+    openTestnetReader: () => openBetaSession(async () => {
+      starts++;
+      if (starts === 2) return new Promise(() => {});
+      return fakeNode({}, undefined, 100);
+    }),
+  });
+  try {
+    await challenge.start();
+    t.mock.timers.tick(RECOVER_MS);
+    const failed = await waitFor('the hung reconnect to fail', async () => {
+      const status = await challenge.status();
+      return status.recoveries.lastResult === 'failed' && status;
+    }, { timeout: 3_000 });
+    assert.equal(failed.recoveries.count, 1);
+    assert.match(failed.warning, /last reconnect failed/);
+    assert.ok(logs.some(([level, , error]) => level === 'ERROR' && /did not reconnect within 0.2 s/.test(String(error?.message))));
+  } finally {
+    await Promise.race([challenge.close(), new Promise(resolve => setTimeout(resolve, 1_000))]);
+  }
+});

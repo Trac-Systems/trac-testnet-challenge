@@ -80,3 +80,16 @@ test('MSB logging absorbs formatting and disk errors and can write again', async
   await logger.flush();
   assert.match(await readFile(msbLogPath(data), 'utf8'), /Writing again/);
 });
+
+test('a burst of MSB lines beyond the queue limit is summarized instead of queued', async t => {
+  const data = await scratchDirectory(t);
+  const log = createMsbLog(data);
+  for (let i = 0; i < 5_000; i++) log.write('WARN', 'burst line ' + i);
+  await log.flush();
+  log.write('WARN', 'after the burst');
+  await log.flush();
+  const lines = (await readFile(msbLogPath(data), 'utf8')).trimEnd().split('\n');
+  assert.ok(lines.length <= 1_002, 'queued lines are bounded: ' + lines.length);
+  assert.match(lines.at(-2), /WARN Skipped 4000 log lines during a burst\./);
+  assert.match(lines.at(-1), /after the burst/);
+});

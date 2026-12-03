@@ -22,6 +22,8 @@ import { fileWhitelistRequest, whitelistIssues } from './whitelist-requests.mjs'
 export const AUTO_JOIN_MS = 60_000;
 const SUBMIT_GRACE_MS = 10 * 60_000;
 const NODE_LOG_MS = 60_000;
+// A node that will not close must not leave the Challenge reconnecting forever.
+export const RECONNECT_LIMIT_MS = 120_000;
 
 function waitBudget(seconds) {
   if (seconds !== undefined && (!Number.isInteger(seconds) || seconds < 1 || seconds > maxWaitSeconds)) {
@@ -64,11 +66,12 @@ export class Challenge {
   #testnetWritePending = false;
 
   constructor(data, mode, { gh, issueClient, whitelistClient, relay, autoJoinMs = AUTO_JOIN_MS, log = () => {}, readOnly = false, tnkBudget,
-    logMsb = () => {}, openTestnetReader = startBetaReader, openTestnetWallet = startBetaWallet, assertTestnetNetwork } = {}) {
+    logMsb = () => {}, reconnectLimitMs = RECONNECT_LIMIT_MS, openTestnetReader = startBetaReader, openTestnetWallet = startBetaWallet, assertTestnetNetwork } = {}) {
     this.data = data;
     this.mode = networkMode(mode);
     this.log = log;
     this.logMsb = logMsb;
+    this.reconnectLimitMs = reconnectLimitMs;
     this.startedAt = new Date().toISOString();
     this.walletStore = new WalletStore(data);
     // Test runs (node --test sets NODE_TEST_CONTEXT) never reach the live filing service unless a test passes a relay.
@@ -230,8 +233,12 @@ export class Challenge {
     this.#lastRecovery = now;
     const attempt = { count: this.#recoveries.count + 1, lastAt: new Date(now).toISOString() };
     this.#recoveries = { ...attempt, lastResult: 'reconnecting' };
+    let timer;
     try {
-      await this.testnet.restart();
+      await Promise.race([this.testnet.restart(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('The node did not reconnect within ' + this.reconnectLimitMs / 1000 + ' s.')), this.reconnectLimitMs);
+        timer.unref?.();
+      })]);
       this.writes?.useNode(this.testnet.node);
       this.#recoveries = { ...attempt, lastResult: 'reconnected' };
       this.#autoJoinRun = null;
@@ -239,6 +246,8 @@ export class Challenge {
     } catch (error) {
       this.#recoveries = { ...attempt, lastResult: 'failed' };
       this.logMsb('ERROR', 'Could not reconnect the testnet node.', error);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

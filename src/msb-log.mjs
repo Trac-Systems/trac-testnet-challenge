@@ -5,6 +5,8 @@ import { formatWithOptions } from 'node:util';
 
 const fileLimit = 2 * 1024 * 1024;
 const lineLimit = 2_000;
+// Lines waiting to be written; a burst beyond this is counted and summarized instead of growing memory.
+const queueLimit = 1_000;
 const formatOptions = { colors: false, customInspect: false, getters: false, depth: 2, maxArrayLength: 20, maxStringLength: lineLimit };
 export const msbLogPath = data => join(data, 'logs', 'msb.log');
 
@@ -13,6 +15,8 @@ export function createMsbLog(data) {
   const directory = dirname(file);
   let pending = Promise.resolve();
   let directoryReady = false;
+  let queued = 0;
+  let dropped = 0;
 
   async function append(line) {
     if (!directoryReady) {
@@ -43,8 +47,14 @@ export function createMsbLog(data) {
       const stamp = new Date().toISOString();
       const message = formatWithOptions(formatOptions, ...args).slice(0, lineLimit)
         .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, ' ');
-      const line = (stamp + ' ' + level + ' ' + message).slice(0, lineLimit) + '\n';
-      pending = pending.then(() => append(line)).catch(() => { directoryReady = false; });
+      if (queued >= queueLimit) { dropped++; return; }
+      let line = (stamp + ' ' + level + ' ' + message).slice(0, lineLimit) + '\n';
+      if (dropped) {
+        line = stamp + ' WARN Skipped ' + dropped + ' log lines during a burst.\n' + line;
+        dropped = 0;
+      }
+      queued++;
+      pending = pending.then(() => append(line)).catch(() => { directoryReady = false; }).finally(() => { queued--; });
     } catch {}
   }
 
