@@ -1,4 +1,4 @@
-import { chmod, link, mkdtemp, rm } from 'node:fs/promises';
+import { access, chmod, link, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { exportWallet, importFromFile, WalletProvider } from 'trac-wallet';
 import { createConfig, ENV } from 'trac-msb/src/config/env.js';
@@ -11,14 +11,24 @@ export async function generateWallet() {
 }
 
 export class WalletStore {
-  constructor(data, password = process.env.CHALLENGE_WALLET_PASSWORD ?? process.env.LAB_WALLET_PASSWORD ?? '') {
-    this.directory = join(data, 'node');
+  constructor(data, password = process.env.CHALLENGE_WALLET_PASSWORD ?? process.env.LAB_WALLET_PASSWORD ?? '', directory = 'node') {
+    this.directory = join(data, directory);
     this.path = join(this.directory, 'keypair.json');
     this.password = Buffer.from(password);
   }
 
   async load() {
     return this.#read(this.path, this.password);
+  }
+
+  async loadOrCreate() {
+    try {
+      await access(this.path);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      await this.create();
+    }
+    return this.load();
   }
 
   async create() {

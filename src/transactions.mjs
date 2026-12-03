@@ -6,7 +6,7 @@ import { bigIntTo16ByteBuffer } from 'trac-msb/src/utils/amountSerialization.js'
 import { uint64ToBuffer } from 'trac-msb/src/utils/buffer.js';
 import { createHtlcLockSigningMessage } from 'trac-msb/src/utils/htlcLock.js';
 import { normalizeDecodedPayloadForJson } from 'trac-msb/src/utils/normalizers.js';
-import { amountInUnits, assertPrivate, waitFor } from './rails.mjs';
+import { amountInUnits, assertPrivate, assertTestnetWriter, waitFor } from './rails.mjs';
 
 const fromMsb = createRequire(import.meta.resolve('trac-msb/package.json'));
 const { blake3 } = fromMsb('trac-crypto-api').hash;
@@ -46,16 +46,25 @@ function hashHex(value, name) {
   return value.toLowerCase();
 }
 
-export async function lockPayload(node, {
+export async function lockPayload(node, args) {
+  assertPrivate(node);
+  return buildLockPayload(node, args, node.wallet);
+}
+
+export async function testnetLockPayload(node, args, wallet = node.wallet) {
+  assertTestnetWriter(node);
+  return buildLockPayload(node, args, wallet);
+}
+
+async function buildLockPayload(node, {
   amount, claimAddress, refundAddress = node.wallet.address, hashLock, refundEpoch, metadata,
   appFee = '0', feeRecipient, cosigners = [],
-}) {
-  assertPrivate(node);
-  const { address, publicKey } = node.wallet;
+}, wallet) {
+  const { address, publicKey } = wallet;
   if (typeof refundEpoch !== 'string' || !/^\d{1,20}$/.test(refundEpoch) || BigInt(refundEpoch) > 0xffffffffffffffffn) {
     throw new Error('Enter the refund epoch as a non-negative integer.');
   }
-  const factory = applyStateMessageFactory(node.wallet, node.config);
+  const factory = applyStateMessageFactory(wallet, node.config);
   const txv = await node.state.getIndexerSequenceState();
   const lock = {
     amount: bigIntTo16ByteBuffer(amountInUnits(amount)), feeAmount: bigIntTo16ByteBuffer(amountInUnits(appFee, { allowZero: true })),
@@ -80,12 +89,21 @@ export async function lockPayload(node, {
   return factory.buildPartialHtlcLockOperationMessage(address, txv, lock, 'json');
 }
 
-export async function settlementPayload(node, { lockId, preimage }, kind) {
+export async function settlementPayload(node, args, kind) {
   assertPrivate(node);
+  return buildSettlementPayload(node, args, kind, node.wallet);
+}
+
+export async function testnetSettlementPayload(node, args, kind, wallet = node.wallet) {
+  assertTestnetWriter(node);
+  return buildSettlementPayload(node, args, kind, wallet);
+}
+
+async function buildSettlementPayload(node, { lockId, preimage }, kind, wallet) {
   lockId = hashHex(lockId, 'lock ID');
-  const { address } = node.wallet;
+  const { address } = wallet;
   const validity = await node.state.getIndexerSequenceState();
-  const factory = applyStateMessageFactory(node.wallet, node.config);
+  const factory = applyStateMessageFactory(wallet, node.config);
   if (kind === 'refund') return factory.buildPartialHtlcRefundOperationMessage(address, validity, lockId, 'json');
   const payload = await factory.buildPartialHtlcClaimOperationMessage(address, validity, lockId, hashHex(preimage, 'preimage'));
   return normalizeDecodedPayloadForJson(payload, node.config);

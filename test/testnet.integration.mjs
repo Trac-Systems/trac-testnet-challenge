@@ -14,7 +14,7 @@ async function get(rpc, path) {
 }
 
 test('opt-in public beta reader confirms growing signed state and serves loopback reads', {
-  skip: process.env.CHALLENGE_TESTNET !== '1',
+  skip: process.env.NODE_TEST_CONTEXT || process.env.CHALLENGE_TESTNET !== '1',
   timeout: 570_000,
 }, async t => {
   const data = await scratchDirectory(t);

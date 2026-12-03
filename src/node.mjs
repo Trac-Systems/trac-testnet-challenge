@@ -111,6 +111,7 @@ export async function openBetaSession(openNode, removeStore) {
 }
 
 async function openBetaNode(config, wallet) {
+  if (process.env.NODE_TEST_CONTEXT) throw new Error('Public testnet connections are disabled during tests.');
   let node;
   try {
     node = new MainSettlementBus(config, wallet);

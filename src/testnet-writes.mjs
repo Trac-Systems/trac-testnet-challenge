@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { isAddressValid } from 'trac-msb/src/core/state/utils/address.js';
 import { applyStateMessageFactory } from 'trac-msb/src/messages/state/applyStateMessageFactory.js';
@@ -6,9 +7,8 @@ import { readLocalSigned, validatorStatus } from './node.mjs';
 import { amountInUnits, assertTestnetWriter, tnk, waitFor } from './rails.mjs';
 import { readJson, writeJson } from './storage.mjs';
 
-export const testnetFee = '0.03';
-export const testnetStake = '0.30';
-export const testnetJoinCost = '0.33';
+import { testnetFee, testnetStake, testnetMissionLimits } from './mission-network.mjs';
+export { testnetFee, testnetStake, testnetJoinCost } from './mission-network.mjs';
 const defaultBudget = '1';
 const feeUnits = amountInUnits(testnetFee);
 const stakeUnits = amountInUnits(testnetStake);
@@ -19,10 +19,14 @@ export class TestnetWrites {
   #ledger;
   #signal = new AbortController();
   #inFlight;
-  #nextWriteAt = 0;
+  #lastWriteAt = -Infinity;
 
-  constructor(data, node, { assertNetwork = assertTestnetWriter } = {}) {
+  constructor(data, node, { assertNetwork = assertTestnetWriter, now = Date.now, pause = delay,
+    settings = () => testnetMissionLimits } = {}) {
     this.node = node;
+    this.now = now;
+    this.pause = pause;
+    this.settings = settings;
     this.assertNetwork = assertNetwork;
     this.assertNetwork(node);
     this.address = node.wallet.address;
@@ -30,6 +34,64 @@ export class TestnetWrites {
   }
 
   get busy() { return Boolean(this.#inFlight); }
+  get mission() { return this.#ledger?.mission ?? null; }
+  get remaining() { return amountInUnits(this.#ledger.cap, { allowZero: true }) - amountInUnits(this.#ledger.used, { allowZero: true }); }
+
+  #daily() {
+    const day = new Date(this.now()).toISOString().slice(0, 10);
+    const fees = this.#ledger.daily?.day === day ? amountInUnits(this.#ledger.daily.fees, { allowZero: true }) : 0n;
+    return { day, fees };
+  }
+
+  get feesRemaining() {
+    const remaining = amountInUnits(this.settings().testnetDailyFeeCap, { allowZero: true }) - this.#daily().fees;
+    return remaining < 0n ? 0n : remaining;
+  }
+
+  async waitForWrite(signal, { wait = true, rate = this.settings().testnetWritesPerSecond } = {}) {
+    const interval = Math.ceil(1000 / rate);
+    const last = Math.max(this.#lastWriteAt, this.#ledger.lastWriteAt ?? -Infinity);
+    const remaining = last + interval - this.now();
+    if (remaining > 0) {
+      if (!wait) throw new Error('Wait between public testnet submissions.');
+      await this.pause(remaining, undefined, { signal });
+    }
+    signal?.throwIfAborted();
+  }
+
+  #withFee(ledger, fee) {
+    const { day, fees } = this.#daily();
+    if (fee > this.feesRemaining) throw new Error('The public testnet daily fee cap has been reached.');
+    return { ...ledger, lastWriteAt: this.now(), daily: { day, fees: tnk(fees + fee) } };
+  }
+
+  async saveMission(mission) {
+    await this.#save({ ...this.#ledger, mission });
+  }
+
+  async sendMission(mission, fee, send, signal, check) {
+    if (fee > this.remaining) throw new Error('The public testnet TNK budget has been reached.');
+    const saved = this.#ledger;
+    const used = tnk(amountInUnits(saved.used, { allowZero: true }) + fee);
+    await this.#save(this.#withFee({ ...saved, mission, used }, fee));
+    try {
+      signal?.throwIfAborted();
+      check();
+    } catch (error) {
+      await this.#save(saved);
+      throw error;
+    }
+    this.#lastWriteAt = this.now();
+    return send();
+  }
+
+  async rejectMission(mission, fee) {
+    const { day, fees } = this.#daily();
+    const saved = this.#ledger;
+    const used = amountInUnits(saved.used, { allowZero: true }) - fee;
+    const daily = saved.daily?.day === day ? { day, fees: tnk(fees - fee) } : saved.daily;
+    await this.#save({ ...saved, mission, used: tnk(used), daily });
+  }
 
   useNode(node) {
     this.assertNetwork(node);
@@ -63,7 +125,8 @@ export class TestnetWrites {
 
   async status({ readNode = true } = {}) {
     const { cap, used, transactions } = this.#ledger;
-    return { cap, used, remaining: tnk(amountInUnits(cap, { allowZero: true }) - amountInUnits(used, { allowZero: true })),
+    return { cap, used, remaining: tnk(this.remaining), dailyFeesRemaining: tnk(this.feesRemaining),
+      ...(this.mission && { mission: { id: this.mission.id, cleanupPending: true } }),
       unit: 'TNK', busy: this.busy, localWriter: readNode && this.node.state.isWritable(),
       transactions: Object.fromEntries(await Promise.all(Object.entries(transactions).map(async ([action, receipt]) =>
         [action, readNode ? await this.#receipt(receipt) : receipt]))) };
@@ -102,6 +165,7 @@ export class TestnetWrites {
 
   submit(action, args) {
     if (this.#inFlight) throw new Error('A public testnet write is already in progress.');
+    if (this.mission) throw new Error('Wait for the public testnet mission to finish returning its TNK.');
     this.#signal.signal.throwIfAborted();
     this.#inFlight = this.#submit(action, args).finally(() => { this.#inFlight = null; });
     return this.#inFlight;
@@ -134,7 +198,8 @@ export class TestnetWrites {
     if (balance < cost + (action === 'transfer' && reserveExit ? feeUnits : 0n)) {
       throw new Error('The confirmed wallet balance is too low, including any reserved unstake fee.');
     }
-    if (performance.now() < this.#nextWriteAt) throw new Error('Wait a second between public testnet submissions.');
+    await this.waitForWrite(signal, { wait: false });
+    if (feeUnits > this.feesRemaining) throw new Error('The public testnet daily fee cap has been reached.');
     await waitFor('a public testnet validator connection',
       () => this.node.network.validatorConnectionManager.connectionCount() > 0, { timeout: 10_000, signal });
     signal.throwIfAborted();
@@ -144,12 +209,12 @@ export class TestnetWrites {
 
     // Persist the gross debit and hash before sending. A lost reply can still mean the network received it.
     const receipt = { ...quote, tx, status: 'pending' };
-    await this.#save({ ...saved, used: tnk(used), transactions: { ...saved.transactions, [action]: receipt } });
+    await this.#save(this.#withFee({ ...saved, used: tnk(used), transactions: { ...saved.transactions, [action]: receipt } }, feeUnits));
     if (signal.aborted) {
       await this.#save(saved);
       signal.throwIfAborted();
     }
-    this.#nextWriteAt = performance.now() + 1_000;
+    this.#lastWriteAt = this.now();
     try {
       await send();
     } catch {
