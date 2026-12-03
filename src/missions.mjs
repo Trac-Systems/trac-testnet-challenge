@@ -90,6 +90,10 @@ const testnetStopMessages = {
   'return-pending': 'The Challenge is waiting for signed state before it can return temporary test TNK.',
 };
 
+export function continueAfterCleanup(testnet, aborted) {
+  return !aborted && testnet.waitingForRefundEpoch;
+}
+
 const explorationSteps = 'Review challenge_findings, write a functional check for a suggested area with challenge_mission_write, then run it with challenge_mission_run and check challenge_status.';
 
 export class Missions {
@@ -546,7 +550,11 @@ export class Missions {
         await fixture?.close();
         if (testnet && peersReady) {
           const cleaned = await testnet.clean({ wait: signal.aborted });
-          if (!cleaned) throw new Error('Still waiting to return testnet TNK.');
+          // An escrow waiting for its refund epoch must not end the run: on the live testnet an epoch can take
+          // many minutes. The Challenge refunds it on its own once the epoch is signed.
+          if (!cleaned && !(continueAfterCleanup(testnet, signal.aborted))) throw new Error('Still waiting to return testnet TNK.');
+          if (!cleaned) message = [message, 'An escrow refund opens at a later epoch; the Challenge returns it automatically.']
+            .filter(Boolean).join(' ');
         }
       } catch (error) {
         if (testnet) {

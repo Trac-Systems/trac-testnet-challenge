@@ -556,3 +556,15 @@ test('stop leaves a signed escrow for recovery and returns it after the refund e
   assert.ok(fake.sent[1].payload.hro);
   assert.equal(fake.funds.get(fake.address), units('2.97'));
 });
+
+test('an escrow waiting for its refund epoch does not end a run; anything else pending does', async () => {
+  const { continueAfterCleanup } = await import('../src/missions.mjs');
+  const session = mission => ({ get waitingForRefundEpoch() {
+    return Boolean(mission && !mission.pending && mission.locks.length);
+  } });
+  assert.equal(continueAfterCleanup(session({ locks: ['a'] }), false), true);
+  assert.equal(continueAfterCleanup(session({ locks: ['a'] }), true), false, 'a stop still waits for the return');
+  assert.equal(continueAfterCleanup(session({ locks: ['a'], pending: { tx: 'b' } }), false), false);
+  assert.equal(continueAfterCleanup(session({ locks: [] }), false), false);
+  assert.equal(continueAfterCleanup(session(null), false), false);
+});

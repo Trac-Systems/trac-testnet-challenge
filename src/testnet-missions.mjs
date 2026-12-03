@@ -84,6 +84,11 @@ export class TestnetMissions {
   }
 
   get node() { return this.writes.node; }
+  /** Only escrows that wait for their refund epoch remain; the Challenge refunds them later on its own. */
+  get waitingForRefundEpoch() {
+    const run = this.writes.mission;
+    return Boolean(run && !run.pending && run.locks.length);
+  }
   get primary() { return this.node; }
   get target() { return 'testnet'; }
 
