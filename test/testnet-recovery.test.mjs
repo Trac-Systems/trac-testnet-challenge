@@ -81,6 +81,11 @@ test('testnet recovery waits for a submission and keeps wallet, RPC, control and
     assert.equal(await rpcLength(initial.rpc), 100);
     assert.match((await call('check_whitelist')).message, /^Not whitelisted yet/);
     t.mock.timers.tick(60_000);
+    // The tick also fires the automatic join check. Let it finish its own whitelist read before the hook below,
+    // or it can take the hooked read and start the join this test submits itself.
+    await waitFor('the automatic join check to finish', async () => !(await call('status')).spending?.busy &&
+      (await new Promise(resolve => setImmediate(resolve)), true), { timeout: 3_000 });
+    await call('status');
     firstNode.state.getNodeEntry = async () => {
       mutation.resolve();
       return releaseMutation.promise;
