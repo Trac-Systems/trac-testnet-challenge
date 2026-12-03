@@ -30,7 +30,7 @@ whole run, including fees, temporary helper-wallet funding and any validator sta
 `confirmTnk`. AgentHub shows the amount on mission and Autopilot buttons. The Challenge returns temporary
 funds when the run finishes or stops and retries unfinished returns when it next syncs. Wallets need 0.03 TNK
 in reserve for unstaking. By default the Challenge submits at most one testnet write per second and pays at
-most 2 TNK in fees per UTC day. The cumulative budget starts at 1 TNK per wallet and data folder. Set it
+most 2 TNK in fees per UTC day. Missions are limited by that daily fee cap and the wallet balance. The cumulative budget (1 TNK per wallet and data folder by default) covers your own transfers and validator stake. Set it
 with `--tnk-budget` when you start the Challenge.
 
 Use `network: "private"` for private checks. When you run the Challenge without a wallet-backed public

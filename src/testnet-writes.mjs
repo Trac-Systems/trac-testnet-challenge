@@ -73,11 +73,11 @@ export class TestnetWrites {
     await this.#save(ledger);
   }
 
+  // Mission fees count against the daily fee cap only. The cumulative budget covers the tester's own manual
+  // transfers and validator stake; missions would otherwise use it up within about one Autopilot run.
   async sendMission(mission, fee, send, signal, check) {
-    if (fee > this.remaining) throw new Error('The public testnet TNK budget has been reached.');
     const saved = this.#ledger;
-    const used = tnk(amountInUnits(saved.used, { allowZero: true }) + fee);
-    await this.#save(this.#withFee({ ...saved, mission, used }, fee));
+    await this.#save(this.#withFee({ ...saved, mission }, fee));
     try {
       signal?.throwIfAborted();
       check();
@@ -92,9 +92,8 @@ export class TestnetWrites {
   async rejectMission(mission, fee) {
     const { day, fees } = this.#daily();
     const saved = this.#ledger;
-    const used = amountInUnits(saved.used, { allowZero: true }) - fee;
     const daily = saved.daily?.day === day ? { day, fees: tnk(fees - fee) } : saved.daily;
-    await this.#save({ ...saved, mission, used: tnk(used), daily });
+    await this.#save({ ...saved, mission, daily });
   }
 
   useNode(node) {
@@ -111,9 +110,6 @@ export class TestnetWrites {
     const cap = amountInUnits(budget ?? saved?.cap ?? defaultBudget, { allowZero: true });
     const used = amountInUnits(saved?.used ?? '0', { allowZero: true });
     if (cap < used) throw new Error('The testnet TNK budget cannot be lower than the amount already reserved.');
-    if (saved?.mission && cap < used + amountInUnits(saved.mission.feesLeft, { allowZero: true })) {
-      throw new Error('The testnet TNK budget must leave room to return the previous mission’s TNK.');
-    }
     this.#ledger = saved ?? { address: this.address, used: '0', transactions: {} };
     await this.#save({ ...this.#ledger, cap: tnk(cap) });
   }

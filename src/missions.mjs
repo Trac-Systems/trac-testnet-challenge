@@ -85,7 +85,7 @@ function timeBudget(seconds, minutes, max, fallback) {
 }
 
 const testnetStopMessages = {
-  'tnk-budget': 'The remaining public testnet TNK budget cannot cover another selected mission.',
+  'tnk-budget': 'The approved TNK, wallet balance or daily testnet fee cap cannot cover another selected mission.',
   'daily-fee-cap': 'The public testnet daily fee cap has been reached.',
   'return-pending': 'The Challenge is waiting for signed state before it can return temporary test TNK.',
 };
@@ -196,11 +196,11 @@ export class Missions {
     }
     const quote = missionQuote(selected, explore ? pluginCap : 0n);
     if (autopilot && spending) {
-      const cumulative = coveredUnits(spending.remaining);
+      // Missions are limited by the daily fee cap and the wallet balance, not by the cumulative manual-write budget.
       const daily = coveredUnits(spending.dailyFeesRemaining);
-      const liquid = coveredUnits(balance ?? spending.remaining);
+      const liquid = coveredUnits(balance ?? '0');
       const requested = args.tnk === undefined ? coveredUnits(quote.total) : coveredUnits(args.tnk);
-      const available = [coveredUnits(quote.total), requested, cumulative > fee ? cumulative - fee : 0n,
+      const available = [coveredUnits(quote.total), requested,
         liquid > fee ? liquid - fee : 0n].reduce((a, b) => a < b ? a : b);
       const debit = daily < fee || available < fee ? 0n : available;
       const fees = [coveredUnits(quote.fees), daily, debit].reduce((a, b) => a < b ? a : b);

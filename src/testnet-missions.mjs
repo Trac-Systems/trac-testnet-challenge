@@ -112,9 +112,6 @@ export class TestnetMissions {
     if (this.writes.busy || this.writes.mission) throw new TestnetMissionBlocked('Wait for the previous public testnet work to finish.');
     const total = units(quote.total);
     const reserve = total > 0n ? fee : 0n;
-    if (total + reserve > this.writes.remaining) {
-      throw new TestnetMissionBlocked('The public testnet TNK budget is too low, including the 0.03 TNK unstake reserve.');
-    }
     if (units(quote.fees) > this.writes.feesRemaining) {
       throw new TestnetMissionBlocked('The public testnet daily fee cap has been reached for this run.');
     }
@@ -146,8 +143,8 @@ export class TestnetMissions {
     this.assertReady();
     const run = this.writes.mission;
     if (run.pending) throw new TestnetMissionBlocked('Waiting for signed confirmation of ' + run.pending.tx + '.');
-    const canSpend = units(run.feesLeft) >= charge && this.writes.remaining >= charge && this.writes.feesRemaining >= charge;
-    if (!canSpend) throw new TestnetMissionBlocked('The public testnet fee or TNK budget has been reached.');
+    const canSpend = units(run.feesLeft) >= charge && this.writes.feesRemaining >= charge;
+    if (!canSpend) throw new TestnetMissionBlocked('The public testnet daily fee cap or this run’s approved fees have been reached.');
     await this.writes.waitForWrite(signal, { rate: this.rate });
     const { payload, tx } = await build();
     const send = publication ? await this.preparePublication(this.node, payload)

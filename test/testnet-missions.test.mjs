@@ -238,7 +238,9 @@ test('wallet sessions default to testnet and quote funding, fees and a full swee
   const helperFile = new WalletStore(fake.data, undefined, 'mission-wallet-1').path;
   assert.equal((await stat(helperFile)).mode & 0o777, 0o600);
   assert.equal((await stat(join(fake.data, 'mission-wallet-1'))).mode & 0o777, 0o700);
-  assert.equal((await app.status()).spending.used, '0.09');
+  const spending = (await app.status()).spending;
+  assert.equal(spending.used, '0', 'mission fees do not use the cumulative manual-write budget');
+  assert.equal(spending.dailyFeesRemaining, '1.91');
 });
 
 test('private-only missions stay private and a walletless session defaults private', async t => {
@@ -303,20 +305,21 @@ test('the daily fee cap survives restart and resets on the next UTC day', async 
   assert.equal(fake.sent.length, 6);
 });
 
-test('the cumulative budget blocks a single run and stops Autopilot cleanly', async t => {
+test('missions ignore the cumulative manual-write budget and the daily fee cap stops the next run', async t => {
   const fake = await fixture(t, { tnkBudget: '0.22' });
   const app = fake.challenge;
-  await app.call('mission_settings', { explore: false });
+  await app.call('mission_settings', { explore: false, testnetDailyFeeCap: '0.12' });
   const total = (await quote(app, undefined, { minutes: 1, focus: 'transactions' })).total;
-  assert.equal(total, '0.19');
+  assert.equal(total, '0.22', 'the quote is not cut to the 0.22 TNK manual-write budget minus the reserve');
   const progress = await app.call('autopilot', { minutes: 1, focus: 'transactions', confirmTnk: total, waitSeconds: 5 });
   assert.equal(progress.network, 'testnet');
   assert.equal(progress.phase, 'finished');
-  assert.equal(progress.reason, 'tnk-budget');
+  assert.equal(progress.reason, 'daily-fee-cap')
   assert.equal(fake.sent.length, 3);
+  assert.equal((await app.status()).spending.remaining, '0.22', 'the manual-write budget is untouched');
   const blocked = await run(app, 'transfers');
   assert.equal(blocked.state, 'blocked');
-  assert.match(blocked.message, /TNK budget/);
+  assert.match(blocked.message, /daily fee cap/);
   assert.equal(fake.funds.get(fake.address), units('2.91'));
 });
 

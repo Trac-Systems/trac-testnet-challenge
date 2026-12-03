@@ -92,11 +92,10 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
     const quote = mission.testnetQuote;
     if (!publicRun || !quote) return [];
     const reserve = amountInUnits(quote.total, { allowZero: true }) > 0n ? amountInUnits(testnetFee) : 0n;
-    const available = amountInUnits(spending.remaining, { allowZero: true });
     const liquid = amountInUnits(wallet.balance ?? '0', { allowZero: true });
     const debit = amountInUnits(quote.total, { allowZero: true }) + reserve;
     const daily = amountInUnits(spending.dailyFeesRemaining ?? '0', { allowZero: true });
-    const disabled = testnetDisabled ?? (debit > available || debit > liquid ? 'The wallet or testnet TNK budget is too low.'
+    const disabled = testnetDisabled ?? (debit > liquid ? 'The wallet balance is too low.'
       : amountInUnits(quote.fees, { allowZero: true }) > daily ? 'The remaining daily testnet fee budget is too low.' : undefined);
     return [{ label: 'Run on testnet', tool: 'challenge_mission_run', primary: true,
       args: { id: mission.id, network: 'testnet', confirmTnk: quote.total },
