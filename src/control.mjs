@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Challenge } from './challenge.mjs';
 import { maxWaitSeconds } from './mission-options.mjs';
+import { captureMsbConsole, createMsbLog } from './msb-log.mjs';
 import { HOST, networkMode, READER_LIMIT_MS } from './rails.mjs';
 import { controlPath, privateDir, processAlive, readJson, writeJson } from './storage.mjs';
 
@@ -72,7 +73,8 @@ function authorized(req, token) {
   return got.length === token.length && timingSafeEqual(got, token);
 }
 
-export async function serve(data, mode, { installSignals = true, hardExit = code => process.exit(code), ...options } = {}) {
+export async function serve(data, mode, { installSignals = true, hardExit = code => process.exit(code),
+  captureConsole = false, ...options } = {}) {
   networkMode(mode);
   await privateDir(data);
   await claim(data);
@@ -82,7 +84,9 @@ export async function serve(data, mode, { installSignals = true, hardExit = code
     pendingLog = pendingLog.then(() => appendFile(logPath(data), new Date().toISOString() + ' ' + message + '\n', { mode: 0o600 }))
       .catch(() => {});
   };
-  const challenge = new Challenge(data, mode, { ...options, log });
+  const msbLog = createMsbLog(data);
+  const restoreConsole = captureConsole ? captureMsbConsole(msbLog) : () => {};
+  const challenge = new Challenge(data, mode, { ...options, log, logMsb: msbLog.write });
   const bearer = Buffer.from('Bearer ' + token);
   const lifecycle = new AbortController();
   let closing;
@@ -119,13 +123,15 @@ export async function serve(data, mode, { installSignals = true, hardExit = code
       await challenge.close();
       log('Challenge stopped.');
     } finally {
+      restoreConsole();
       clearTimeout(readerTimer);
       clearTimeout(stopTimeout);
       if (installSignals) {
         process.off('SIGINT', stop);
         process.off('SIGTERM', stop);
       }
-      await Promise.allSettled([pendingLog, rm(controlPath(data, 'info'), { force: true }), rm(controlPath(data, 'token'), { force: true })]);
+      await Promise.allSettled([pendingLog, msbLog.flush(),
+        rm(controlPath(data, 'info'), { force: true }), rm(controlPath(data, 'token'), { force: true })]);
       await rm(controlPath(data, 'lock'), { force: true });
     }
   }

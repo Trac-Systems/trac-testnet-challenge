@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { callControl, logPath, serve, waitForControl } from '../src/control.mjs';
 import { runMcp } from '../src/mcp.mjs';
+import { msbLogPath } from '../src/msb-log.mjs';
 import { amountInUnits, networkMode, tnk } from '../src/rails.mjs';
 import { controlPath, dataPath } from '../src/storage.mjs';
 import { WalletStore } from '../src/wallet.mjs';
@@ -50,11 +51,6 @@ function json(value, fallback = {}) {
   try { return JSON.parse(value); } catch { throw new Error('Enter a JSON object for the tool arguments.'); }
 }
 
-function quietUpstream() {
-  // Upstream debug logs can include signed payloads. The daemon keeps its own activity log.
-  for (const level of ['log', 'info', 'debug', 'warn', 'error']) console[level] = () => {};
-}
-
 const unprefixedTool = name => name.replace(/^(challenge|lab)_/, '');
 const out = value => process.stdout.write(JSON.stringify(value) + '\n');
 const offline = error => error.message === 'The Challenge is not running.';
@@ -76,8 +72,7 @@ async function start(data, mode, options, call) {
   if (readOnly && requestedBudget !== undefined) throw new Error('A TNK budget requires a wallet-backed session.');
   const tnkBudget = requestedBudget === undefined ? undefined : tnk(amountInUnits(requestedBudget, { allowZero: true }));
   if (options.foreground) {
-    quietUpstream();
-    const daemon = await serve(data, mode, { readOnly, tnkBudget });
+    const daemon = await serve(data, mode, { readOnly, tnkBudget, captureConsole: true });
     await daemon.done;
     return;
   }
@@ -120,6 +115,15 @@ async function stop(data, call) {
   throw new Error('The Challenge is still stopping.');
 }
 
+function readLog(file) {
+  return readFile(file, 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+}
+
+const msbLines = contents => contents ? contents.trimEnd().split('\n').slice(-200) : [];
+
 async function command(input) {
   const { positional: [group, action, arg, more], options } = parseOptions(input);
   if (!group || group === '--help' || group === 'help') return process.stdout.write(usage + '\n');
@@ -131,11 +135,14 @@ async function command(input) {
   if (group === 'stop') return stop(data, call);
   if (group === 'status') return status(call);
   if (group === 'logs') {
-    const contents = await readFile(logPath(data), 'utf8').catch(error => {
-      if (error.code === 'ENOENT') return '';
-      throw error;
-    });
-    process.stdout.write(contents.split('\n').slice(-201).join('\n'));
+    const file = msbLogPath(data);
+    const [activity, diagnostics] = await Promise.all([readLog(logPath(data)), readLog(file)]);
+    const activityTail = activity.split('\n').slice(-201).join('\n');
+    const current = msbLines(diagnostics);
+    const previous = current.length < 200 ? msbLines(await readLog(file + '.1')) : [];
+    const msbTail = [...previous, ...current].slice(-200).join('\n');
+    if (activityTail) process.stdout.write(activityTail);
+    if (msbTail) process.stdout.write((activityTail && !activityTail.endsWith('\n') ? '\n' : '') + msbTail + '\n');
     return;
   }
   if (group === 'mcp') return runMcp(data);
