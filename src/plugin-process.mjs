@@ -12,7 +12,7 @@ const runner = new URL('./plugin-runner.mjs', import.meta.url);
 
 // Owner rule: mission code is the agent's own code and is not caged. It runs as a normal Node process with the Challenge's
 // packages (trac-msb, trac-wallet, ...) and the network. The Challenge enforces only outside limits: wall-clock time, memory,
-// its own temp folder, and the TNK / write / peer budgets on every kit action (private network only).
+// its own temp folder, and the TNK / write / peer budgets on every kit action.
 function command(directory, node, mode) {
   return [node, ['--max-old-space-size=' + heapMiB, join(directory, 'runner.mjs'), mode]];
 }

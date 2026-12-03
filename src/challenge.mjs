@@ -12,6 +12,7 @@ import { PrivateNetwork } from './private-network.mjs';
 import { networkMode } from './rails.mjs';
 import { createRelay } from './relay.mjs';
 import { readJson, writeJson } from './storage.mjs';
+import { TestnetMissions, TestnetMissionBlocked } from './testnet-missions.mjs';
 import { TestnetWrites, testnetJoinCost } from './testnet-writes.mjs';
 import { htlc, transfer } from './transactions.mjs';
 import { generateWallet, WalletStore } from './wallet.mjs';
@@ -64,9 +65,11 @@ export class Challenge {
   #lastRecovery;
   #recoveries = { count: 0, lastAt: null, lastResult: null };
   #testnetWritePending = false;
+  #cleanupQueued = false;
+  #cleanupStop = new AbortController();
 
   constructor(data, mode, { gh, issueClient, whitelistClient, relay, autoJoinMs = AUTO_JOIN_MS, log = () => {}, readOnly = false, tnkBudget,
-    logMsb = () => {}, reconnectLimitMs = RECONNECT_LIMIT_MS, openTestnetReader = startBetaReader, openTestnetWallet = startBetaWallet, assertTestnetNetwork } = {}) {
+    logMsb = () => {}, reconnectLimitMs = RECONNECT_LIMIT_MS, openTestnetReader = startBetaReader, openTestnetWallet = startBetaWallet, assertTestnetNetwork, testnetMissionOptions, testnetClock } = {}) {
     this.data = data;
     this.mode = networkMode(mode);
     this.log = log;
@@ -93,6 +96,8 @@ export class Challenge {
     this.openTestnetReader = openTestnetReader;
     this.openTestnetWallet = openTestnetWallet;
     this.assertTestnetNetwork = assertTestnetNetwork;
+    this.testnetMissionOptions = testnetMissionOptions;
+    this.testnetClock = testnetClock;
   }
 
   get localNode() {
@@ -131,10 +136,15 @@ export class Challenge {
   async #connectWallet(wallet) {
     const session = await this.openTestnetWallet(this.data, wallet);
     try {
-      const writes = new TestnetWrites(this.data, session.node, { assertNetwork: this.assertTestnetNetwork });
+      const writes = new TestnetWrites(this.data, session.node, { assertNetwork: this.assertTestnetNetwork,
+        ...this.testnetClock, settings: () => this.missions.settings });
       await writes.open(this.tnkBudget);
       this.testnet = session;
       this.writes = writes;
+      this.testnetMissions = new TestnetMissions(this.data, writes, {
+        ...this.testnetMissionOptions, rpc: () => this.testnet.rpc,
+        health: () => ({ ...this.#testnetHealth(), recoveries: this.#recoveries }),
+      });
       this.testnetSession = 'wallet';
       this.#sampleNode();
       this.#armAutoJoin();
@@ -166,13 +176,14 @@ export class Challenge {
     const active = this.missions.status();
     const missionList = this.missions.list();
     const autopilot = this.missions.autopilotStatus();
+    const testnetQuote = spending && this.missions.testnetPlan({}, { autopilot: true, spending, balance: wallet.balance }).quote;
     const automaticIssues = { ...issueUsage, last: findings.find(finding => finding.automatic)?.automatic ?? null };
     return { running: !this.#closing, startedAt: this.startedAt, mode: this.mode, msb: msbVersion(),
       ...node, wallet, validator, ...(spending && { spending }), privateNetwork, active, autopilot, automaticIssues,
       missionSettings: this.missions.settings,
       panels: panels({ node, wallet, validator, privateNetwork, missions: missionList, results: this.missions.results,
         findings, active, autopilot, automaticIssues, autopilotBudget: this.missions.autopilotBudget(),
-        explore: this.missions.settings.explore, spending }),
+        explore: this.missions.settings.explore, spending, testnetQuote }),
     };
   }
 
@@ -217,9 +228,22 @@ export class Challenge {
       // Keep the last readable signed data even when nobody has opened the panels yet.
       if (this.#canReadTestnet()) void Promise.allSettled([this.#testnetDetails(health), this.#wallet(), this.#validatorOnNode()]);
     }
+    if (health.synced) this.#queueMissionCleanup();
     if (this.#recoveryQueued || !this.#shouldRecover(health, now)) return;
     this.#recoveryQueued = true;
     void this.#exclusive(() => this.#recoverTestnet()).catch(() => {}).finally(() => { this.#recoveryQueued = false; });
+  }
+
+  #queueMissionCleanup() {
+    if (this.#closing || this.#cleanupQueued || this.missions.active || !this.writes?.mission) return;
+    this.#cleanupQueued = true;
+    void this.#exclusive(async () => {
+      if (this.#closing || this.missions.active || !this.writes?.mission) return;
+      this.testnetMissions.assertReady();
+      await this.testnetMissions.clean({ finish: true, signal: this.#cleanupStop.signal });
+    }).catch(error => {
+      if (!this.#closing) this.log('Testnet TNK return is pending. ' + error.message);
+    }).finally(() => { this.#cleanupQueued = false; });
   }
 
   #shouldRecover({ frozen }, now) {
@@ -356,9 +380,9 @@ export class Challenge {
     return this.#networkStatus();
   }
 
-  async #down() {
+  async #down({ allMissions = false } = {}) {
     const network = this.network;
-    await this.missions.stop();
+    if (allMissions || this.missions.active?.network === 'private') await this.missions.stop();
     this.network = null;
     if (network) {
       await network.close();
@@ -388,7 +412,10 @@ export class Challenge {
     if (this.#testnetWritePending || writes.busy) throw new Error('A public testnet write is already in progress.');
     this.#testnetWritePending = true;
     try {
-      return await this.#mutate(() => this.#publicWrites().submit(action, args), { duringMission: true });
+      return await this.#mutate(() => {
+        if (this.missions.active?.network === 'testnet') throw new Error('Wait for the running mission to finish.');
+        return this.#publicWrites().submit(action, args);
+      }, { duringMission: true });
     } finally {
       this.#testnetWritePending = false;
     }
@@ -453,7 +480,7 @@ export class Challenge {
       const { state } = await validatorStatus(node, this.address);
       if (!['validator', 'indexer', 'whitelisted'].includes(state)) return;
       await this.#mutate(async () => {
-        if (node !== this.localNode || !this.#canReadTestnet()) return;
+        if (this.missions.active?.network === 'testnet' || node !== this.localNode || !this.#canReadTestnet()) return;
         // A request can change while the signed read or another mutation is in progress.
         const current = await readJson(this.testnetWhitelist);
         if (current?.version !== 2 || current.address !== this.address || !current.joinWhenWhitelisted || current.join?.status === 'joined') return;
@@ -501,6 +528,43 @@ export class Challenge {
     return note;
   }
 
+  #runNetwork(requested) {
+    return networkMode(requested ?? (this.testnetSession === 'wallet' ? 'testnet' : 'private'));
+  }
+
+  async #testnetPlan(args, autopilot) {
+    if (!this.writes) throw new Error('Start a wallet-backed public testnet session before using test TNK.');
+    const spending = autopilot ? await this.writes.status({ readNode: false }) : undefined;
+    if (autopilot) this.#testnetHealth();
+    const wallet = autopilot ? await this.#wallet() : undefined;
+    return this.missions.testnetPlan(args, { autopilot, spending, balance: wallet?.balance });
+  }
+
+  async #startTestnetMission(args, autopilot) {
+    if (this.#testnetWritePending || this.writes?.busy) {
+      return { blocked: true, state: 'blocked', network: 'testnet', message: 'A manual public testnet write is in progress.' };
+    }
+    const blocked = error => ({ blocked: true, state: 'blocked', network: 'testnet', mission: args.id, message: error.message });
+    try {
+      if (!this.testnetMissions) throw new TestnetMissionBlocked('Start a wallet-backed public testnet session first.');
+      const plan = await this.#testnetPlan(args, autopilot);
+      if (plan.blocked) return plan;
+      const status = this.missions.startTestnet(this.testnetMissions, args, plan, { autopilot });
+      const job = this.missions.active;
+      try {
+        await job.started;
+      } catch (error) {
+        await job.done.catch(() => {});
+        if (job.signal.aborted) return blocked(new Error('The public testnet mission stopped before it could start.'));
+        throw error;
+      }
+      return status;
+    } catch (error) {
+      if (!(error instanceof TestnetMissionBlocked)) throw error;
+      return blocked(error);
+    }
+  }
+
   async call(name, args = {}) {
     if (this.#closing) throw new Error('The Challenge is stopping.');
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
@@ -544,7 +608,11 @@ export class Challenge {
         : this.#mutate(() => this.#changeValidator(args, false));
       case 'transfer': return this.mode === 'testnet' ? this.#submitTestnet('transfer', args)
         : this.#mutate(() => transfer(this.#private(), args));
-      case 'testnet_quote': return this.#publicWrites().quote(args.action, args);
+      case 'testnet_quote': {
+        if (args.action !== 'missions') return this.#publicWrites().quote(args.action, args);
+        const plan = await this.#testnetPlan(args, args.ids === undefined && args.id === undefined);
+        return plan.blocked ? plan : plan.quote;
+      }
       case 'htlc_lock':
       case 'htlc_claim':
       case 'htlc_refund': return this.#mutate(() => htlc(this.#private(), name.slice(5), args));
@@ -565,36 +633,63 @@ export class Challenge {
       });
       case 'mission_delete': return this.#exclusive(() => this.missions.plugins.delete(args.id));
       case 'mission_settings':
-        return Object.keys(args).length ? this.#exclusive(() => this.missions.saveSettings(args)) : this.missions.settings;
+        return Object.keys(args).length ? this.#exclusive(() => {
+          if ((this.missions.active || this.writes?.mission) &&
+              (args.testnetWritesPerSecond !== undefined || args.testnetDailyFeeCap !== undefined)) {
+            throw new Error('Wait for the mission and any testnet TNK return before changing testnet limits.');
+          }
+          return this.missions.saveSettings(args);
+        }) : this.missions.settings;
       case 'performance_results': return this.missions.performanceResults(args.run);
       case 'performance_run':
         return this.#mutate(() => this.missions.start(this.#missionNetwork(), { ...args, id: undefined, focus: 'performance' }));
       case 'mission_run': {
+        if (!this.missions.active && this.#runNetwork(args.network) === 'testnet' && (this.#testnetWritePending || this.writes?.busy)) {
+          return { blocked: true, state: 'blocked', network: 'testnet', message: 'A manual public testnet write is in progress.' };
+        }
         const wait = waitBudget(args.waitSeconds);
-        const { status, previous } = await this.#exclusive(() => {
+        const { status, previous, id } = await this.#exclusive(async () => {
           if (this.#closing) throw new Error('The Challenge is stopping.');
-          if (typeof args.id !== 'string') throw new Error('Choose a listed mission.');
-          const network = this.#missionNetwork();
-          const previous = new Set(wait ? this.missions.results.filter(result => result.mission === args.id) : []);
-          const status = this.missions.active ? this.missions.queuePlugin(args) : this.missions.start(network, args);
-          return { status, previous };
+          const id = args.id ?? args.ids?.[0];
+          if (typeof id !== 'string') throw new Error('Choose a listed mission.');
+          const previous = new Set(wait ? this.missions.results.filter(result => result.mission === id) : []);
+          const target = this.#runNetwork(args.network ?? this.missions.active?.network);
+          if (args.ids !== undefined && (target === 'private' || this.missions.active)) {
+            throw new Error('Choose one mission ID for a private run or an Explore round.');
+          }
+          const status = this.missions.active ? this.missions.queuePlugin({ ...args, network: target })
+            : target === 'testnet' ? await this.#startTestnetMission(args, false)
+              : this.missions.start(this.#missionNetwork(), args);
+          return { status, previous, id };
         });
-        if (wait === undefined) return status;
-        return { status, result: await this.missions.waitForResult(status, args.id, previous, wait) };
+        if (wait === undefined || status.blocked) return status;
+        return { status, result: await this.missions.waitForResult(status, id, previous, wait) };
       }
       case 'autopilot': {
+        if (this.#runNetwork(args.network) === 'testnet' && (this.#testnetWritePending || this.writes?.busy)) {
+          return { blocked: true, state: 'blocked', network: 'testnet', message: 'A manual public testnet write is in progress.' };
+        }
         const wait = waitBudget(args.waitSeconds);
         const { status, job } = await this.#mutate(async () => {
+          const target = this.#runNetwork(args.network);
+          if (target === 'testnet') {
+            const status = await this.#startTestnetMission({ ...args, id: undefined }, true);
+            return { status, job: this.missions.active };
+          }
           if (!this.network && (args.skipBuiltIns === undefined || args.skipBuiltIns === false)) await this.#up({});
           const status = this.missions.start(this.#missionNetwork(), { ...args, id: undefined }, { autopilot: true });
           return { status, job: this.missions.active };
         });
-        return wait === undefined ? status : this.missions.waitForAutopilot(job, wait);
+        return wait === undefined || status.blocked ? status : this.missions.waitForAutopilot(job, wait);
       }
       case 'mission_stop': return this.missions.stop();
       case 'findings': return { items: await this.findings.list() };
-      case 'finding_create': return this.#exclusive(() => this.findings.create(args,
-        { customMission: this.missions.plugins.entries.get(args.repro?.mission)?.id }));
+      case 'finding_create': return this.#exclusive(() => {
+        const result = this.missions.results.find(item => item.mission === args.repro?.mission &&
+          (!args.run || item.run === args.run));
+        return this.findings.create(args, { customMission: this.missions.plugins.entries.get(args.repro?.mission)?.id,
+          network: result?.network, txIds: result?.txIds });
+      });
       case 'finding_show': return this.findings.show(args.fingerprint);
       case 'finding_file': return this.#exclusive(() => this.findings.submit(args, 'issue'));
       case 'finding_report_private': return this.#exclusive(() => this.findings.submit(args, 'private'));
@@ -602,7 +697,9 @@ export class Challenge {
         return this.#mutate(async () => {
           const network = this.#missionNetwork();
           const finding = await this.findings.show(args.fingerprint);
-          return this.missions.start(network, { id: finding.repro.mission });
+          const run = { id: finding.repro.mission, confirmTnk: args.confirmTnk };
+          return finding.network === 'testnet' ? this.#startTestnetMission(run, false)
+            : this.missions.start(network, run);
         });
       default: throw new Error('Unknown Challenge tool.');
     }
@@ -611,6 +708,7 @@ export class Challenge {
   async close() {
     this.#closing = true;
     this.#stopAutoJoin();
+    this.#cleanupStop.abort();
     clearInterval(this.#syncTimer);
     this.#syncTimer = null;
     // Cancel a submission before waiting for its place in the mutation queue.
@@ -618,13 +716,14 @@ export class Challenge {
     await this.#exclusive(async () => {
       const drainingWrites = this.writes?.close();
       try {
-        await this.#down();
+        await this.#down({ allMissions: true });
       } finally {
         try { await this.testnet?.close(); }
         finally {
           await drainingWrites;
           this.testnet = null;
           this.writes = null;
+          this.testnetMissions = null;
           await this.findings.close();
         }
       }

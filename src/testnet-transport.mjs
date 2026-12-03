@@ -11,14 +11,23 @@ import { waitFor } from './rails.mjs';
 export const resultCodes = NetworkResultCode;
 export const resultCodeName = code => Object.keys(NetworkResultCode).find(name => NetworkResultCode[name] === code);
 const ambiguousCodes = new Set([
+  'RESULT_CODE_UNSPECIFIED',
   'RESULT_CODE_OK',
+  'RESULT_CODE_TIMEOUT',
+  'RESULT_CODE_TX_ALREADY_PENDING',
+  'RESULT_CODE_TX_COMMITTED_RECEIPT_MISSING',
+  'RESULT_CODE_PENDING_REQUEST_MISSING_TX_DATA',
+  'RESULT_CODE_PROOF_PAYLOAD_MISMATCH',
   'RESULT_CODE_TX_ALREADY_EXISTS',
   'RESULT_CODE_TX_ACCEPTED_PROOF_UNAVAILABLE',
   'RESULT_CODE_UNEXPECTED_ERROR',
   'RESULT_CODE_OPERATION_ALREADY_COMPLETED',
 ]);
 
-export const refused = code => Boolean(resultCodeName(code) && !ambiguousCodes.has(resultCodeName(code)));
+export function refused(code) {
+  const name = resultCodeName(code);
+  return Boolean(name && !ambiguousCodes.has(name) && !name.startsWith('RESULT_CODE_VALIDATOR_'));
+}
 
 export function confirmationMs(config) {
   return config.confirmationStallTimeout + config.messageValidatorResponseTimeout;

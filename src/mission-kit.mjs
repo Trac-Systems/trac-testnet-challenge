@@ -17,25 +17,26 @@ export function privateEndpoints(network, signal, artifacts = {}) {
   return checkEndpoints(network.primary, network.rpc, { address: network.primary.wallet.address, ...artifacts, signal });
 }
 
-export function pluginKit(data, scenario, { signal, spend, report, logs }) {
+export function pluginKit(data, scenario, { signal, spend, report, logs, testnet }) {
   let network;
   let owned;
   const prepared = new Map();
 
   const requireNetwork = () => {
     if (!network) throw new Error('Start the mission network with kit.network.up().');
-    assertPrivate(network.primary);
+    if (!testnet) assertPrivate(network.primary);
     return network;
   };
 
   const peer = index => {
     const node = requireNetwork().peer(index);
-    assertPrivate(node);
+    if (!testnet) assertPrivate(node);
     return node;
   };
 
   const status = () => ({
-    running: Boolean(network), peers: network?.peers ?? 0, nodes: network?.nodes.length ?? 0,
+    running: Boolean(network), network: testnet ? 'testnet' : 'private',
+    peers: testnet && network ? scenario.peers : network?.peers ?? 0, nodes: testnet && network ? 1 : network?.nodes.length ?? 0,
   });
 
   async function close() {
@@ -51,13 +52,22 @@ export function pluginKit(data, scenario, { signal, spend, report, logs }) {
     const { from, to, amount } = args;
     const node = peer(from);
     const principal = amountInUnits(amount);
+    if (testnet) {
+      const units = testnet.node.handleGetFee() + (to === node.address ? 0n : principal);
+      return { args, units };
+    }
     const units = node.handleGetFee() + (to === node.wallet.address ? 0n : principal);
     const payload = await prepareTransfer(node, { to, amount }, signal);
     return { node, payload, units };
   }
 
-  async function send({ node, payload, units }) {
+  async function send({ node, payload, units, args }) {
     const target = requireNetwork();
+    if (testnet) {
+      await spend(units);
+      const { tx } = await testnet.transfer(args, signal);
+      return { tx };
+    }
     assertPrivate(node);
     await spend(units);
     return sendPreparedTransfer(target, node, payload, signal);
@@ -71,7 +81,7 @@ export function pluginKit(data, scenario, { signal, spend, report, logs }) {
     let signedMetadata;
     let wallets;
     if (kind === 'lock') {
-      units = node.handleGetFee() + amountInUnits(amount) + amountInUnits(appFee ?? '0', { allowZero: true });
+      units = (testnet ? testnet.node : node).handleGetFee() + amountInUnits(amount) + amountInUnits(appFee ?? '0', { allowZero: true });
       if (metadata !== undefined) {
         if (typeof metadata !== 'string' || !/^(?:[a-f0-9]{2}){1,1024}$/i.test(metadata)) {
           throw new Error('Enter between 1 and 1,024 bytes of hexadecimal metadata.');
@@ -81,18 +91,24 @@ export function pluginKit(data, scenario, { signal, spend, report, logs }) {
       if (!Array.isArray(cosigners) || cosigners.length >= scenario.peers) {
         throw new Error('Choose other funded peers as cosigners.');
       }
-      wallets = cosigners.map(index => peer(index).wallet);
-      if (wallets.includes(node.wallet) || new Set(wallets).size !== wallets.length) {
+      wallets = cosigners.map(index => testnet ? peer(index) : peer(index).wallet);
+      if (wallets.includes(testnet ? node : node.wallet) || new Set(wallets).size !== wallets.length) {
         throw new Error('Choose distinct cosigners other than the sender.');
       }
     }
     await spend(units);
-    return htlc(requireNetwork(), kind, { from, amount, claimAddress, refundAddress, hashLock, refundEpoch,
-      appFee, feeRecipient, lockId, preimage, metadata: signedMetadata, cosigners: wallets }, signal);
+    const terms = { from, amount, claimAddress, refundAddress, hashLock, refundEpoch,
+      appFee, feeRecipient, lockId, preimage, metadata: signedMetadata, cosigners: wallets };
+    if (testnet) {
+      const { tx } = kind === 'lock' ? await testnet.lock(terms, signal) : await testnet.settlement(kind, terms, signal);
+      return { tx };
+    }
+    return htlc(requireNetwork(), kind, terms, signal);
   }
 
   const actions = new Map(Object.entries({
     networkUp: async () => {
+      if (testnet) network = testnet;
       if (!network) {
         if (owned) await close();
         const wallet = await generateWallet();
@@ -106,20 +122,31 @@ export function pluginKit(data, scenario, { signal, spend, report, logs }) {
     networkStatus: status,
     node: async index => {
       const node = peer(index);
-      return { address: node.wallet.address, ...await nodeStatus(node, 'private') };
+      return testnet ? { address: node.address, network: 'testnet', ...testnet.health() }
+        : { address: node.wallet.address, ...await nodeStatus(node, 'private') };
     },
     balance: (index, address) => {
       const node = peer(index);
-      return walletStatus(node, address ?? node.wallet.address);
+      return testnet ? walletStatus(testnet.node, address ?? node.address) : walletStatus(node, address ?? node.wallet.address);
     },
     epochs: async index => {
-      const node = peer(index);
+      const account = peer(index);
+      const node = testnet?.node ?? account;
       return { epoch: await node.getCurrentEpoch(), consensus: await node.getConsensusConfig() };
     },
-    checkEndpoints: () => privateEndpoints(requireNetwork(), signal),
+    checkEndpoints: () => {
+      const target = requireNetwork();
+      return testnet ? checkEndpoints(testnet.node, testnet.rpc(), {
+        address: testnet.node.wallet.address, signal, fetcher: testnet.fetcher,
+      }) : privateEndpoints(target, signal);
+    },
     rpcGet: async path => {
-      const { rpc } = requireNetwork();
-      if (typeof path !== 'string' || !rpcRead.test(path)) throw new Error('Choose a supported private RPC read route.');
+      const target = requireNetwork();
+      if (typeof path !== 'string' || !rpcRead.test(path)) {
+        throw new Error('Choose a supported ' + (testnet ? 'testnet' : 'private') + ' RPC read route.');
+      }
+      if (testnet) return testnet.rpcGet(path, signal);
+      const { rpc } = target;
       const response = await fetch(rpc.url + path, { redirect: 'error',
         signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
       return { status: response.status, body: await response.json() };
@@ -143,15 +170,18 @@ export function pluginKit(data, scenario, { signal, spend, report, logs }) {
     htlcRefund: args => escrow('refund', args),
     getHtlc: (id, index) => {
       if (!isHash(id)) throw new Error('Enter a 32-byte hexadecimal lock ID.');
-      return peer(index).getHtlc(id);
+      const account = peer(index);
+      return (testnet?.node ?? account).getHtlc(id);
     },
     restart: async (index = 1) => {
+      if (testnet) throw new Error('Restarting nodes runs on a private network only.');
       peer(index);
       prepared.clear();
       const node = await requireNetwork().restartPeer(index, { signal });
       return { address: node.wallet.address, ...await nodeStatus(node, 'private') };
     },
     deploySubnet: async ({ from, bootstrap = randomBytes(32).toString('hex'), channel = randomBytes(32).toString('hex') } = {}) => {
+      if (testnet) throw new Error('Changing subnet registration runs on a private network only.');
       const node = peer(from);
       if (!isHash(bootstrap) || !isHash(channel)) throw new Error('Enter a 32-byte hexadecimal bootstrap and channel.');
       await spend(node.handleGetFee());
@@ -161,7 +191,8 @@ export function pluginKit(data, scenario, { signal, spend, report, logs }) {
     },
     subnet: async (bootstrap, index) => {
       if (!isHash(bootstrap)) throw new Error('Enter a 32-byte hexadecimal bootstrap.');
-      const entry = await peer(index).state.getRegisteredBootstrapEntry(bootstrap);
+      const account = peer(index);
+      const entry = await (testnet?.node ?? account).state.getRegisteredBootstrapEntry(bootstrap);
       return entry === null ? null : asJson(entry);
     },
     resultCodes: () => NetworkResultCode,
@@ -175,7 +206,7 @@ export function pluginKit(data, scenario, { signal, spend, report, logs }) {
   return { close, dispatch(name, args) {
     signal.throwIfAborted();
     const action = actions.get(name);
-    if (!action) throw new Error('Unknown private mission kit action.');
+    if (!action) throw new Error('Unknown mission kit action.');
     return action(...args);
   } };
 }

@@ -166,6 +166,7 @@ export class TestnetMissions {
       submissionError = error.message;
     }
     this.receipts.push(receipt);
+    if (submissionError) receipt.message = submissionError;
     if (code !== undefined) receipt.resultCode = code;
     if (refused(code)) {
       receipt.status = 'rejected';
@@ -176,12 +177,13 @@ export class TestnetMissions {
       receipt.details = await this.confirm(this.node, tx, this.rpc(), { signal, fetcher: this.fetcher });
     } catch {
       receipt.diagnostics = await this.diagnostics();
-      if (submissionError) receipt.message = submissionError;
       throw new Error('Signed public testnet confirmation is pending for ' + tx + '.');
     }
     receipt.status = 'confirmed';
     await this.#resolvePending();
-    if (publication && submissionError) throw new Error(submissionError);
+    if (!cleanup && submissionError) {
+      throw new Error('Transaction ' + tx + ' became signed after a validator response error. ' + submissionError);
+    }
     return receipt;
   }
 

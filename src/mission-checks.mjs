@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import { bufferToBigInt } from 'trac-msb/src/utils/amountSerialization.js';
+import { testnetFee } from './mission-network.mjs';
 import { amountInUnits } from './rails.mjs';
 
 export const amount = '0.1';
 export const principal = amountInUnits(amount);
-export const fee = amountInUnits('0.03');
+export const fee = amountInUnits(testnetFee);
 
 export async function snapshot(network, { lockId, signal } = {}) {
+  if (network.target === 'testnet') {
+    const node = network.primary;
+    const accounts = new Map(await Promise.all(network.wallets.map(async ({ address }) =>
+      [address, await node.state.getNodeEntry(address)])));
+    const escrow = lockId ? await node.getHtlc(lockId) : null;
+    signal?.throwIfAborted();
+    return snapshotValues(accounts, escrow);
+  }
   const addresses = network.nodes.map(node => node.wallet.address);
   const views = await Promise.all(network.nodes.map(async node => ({
     accounts: await Promise.all(addresses.map(address => node.state.getNodeEntry(address))),
@@ -22,15 +31,19 @@ export async function snapshot(network, { lockId, signal } = {}) {
     assert.deepEqual(view.escrow, views[0].escrow, 'Private nodes disagree on signed escrow state.');
   }
   const accounts = new Map(addresses.map((address, i) => [address, views[0].accounts[i]]));
-  const escrow = views[0].escrow;
+  return snapshotValues(accounts, views[0].escrow);
+}
+
+function snapshotValues(accounts, escrow) {
   const locked = escrow?.status === 'PENDING' ? BigInt(escrow.amount) + BigInt(escrow.additionalFeeAmount) : 0n;
   const total = [...accounts.values()].reduce((sum, entry) =>
-    sum + bufferToBigInt(entry.balance) + bufferToBigInt(entry.stakedBalance), locked);
+    entry ? sum + bufferToBigInt(entry.balance) + bufferToBigInt(entry.stakedBalance) : sum, locked);
   return { accounts, escrow, total };
 }
 
 export function balance(view, address) {
-  return bufferToBigInt(view.accounts.get(address).balance);
+  const entry = view.accounts.get(address);
+  return entry ? bufferToBigInt(entry.balance) : 0n;
 }
 
 export function checkBurn(before, after) {

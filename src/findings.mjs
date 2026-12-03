@@ -39,9 +39,9 @@ function reporterLine(address, contact, also = false) {
 
 function description(finding, { address, contact } = {}) {
   return [
-    'MSB ' + msbVersion() + ', private Challenge network',
+    'MSB ' + msbVersion() + (finding.network === 'testnet' ? ', public testnet' : ', private Challenge network'),
     '## Reproduction', 'Mission: ' + finding.repro.mission, finding.repro.steps,
-    '## Evidence', finding.evidence, ...(address ? [reporterLine(address, contact)] : []),
+    '## Evidence', finding.evidence, ...(finding.txIds?.length ? ['Testnet transactions: ' + finding.txIds.join(', ')] : []), ...(address ? [reporterLine(address, contact)] : []),
     '<!-- msb-lab:' + finding.fingerprint + ' -->',
   ].join('\n\n');
 }
@@ -106,8 +106,9 @@ export class Findings {
     const values = await Promise.all(files.filter(file => file.endsWith('.json') && fingerprintPattern.test(file.slice(0, -5)))
       .map(file => readJson(join(this.directory, file))));
     return values.filter(Boolean).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map(({ fingerprint, title, security, status, createdAt, url, address, first, automatic }) =>
-        ({ fingerprint, title, security, status, createdAt, url, ...(address && { address, first }), ...(automatic && { automatic }) }));
+      .map(({ fingerprint, title, security, status, createdAt, url, address, first, automatic, network, txIds }) =>
+        ({ fingerprint, title, security, status, createdAt, url, ...(address && { address, first }), ...(automatic && { automatic }),
+          ...(network === 'testnet' && { network, txIds }) }));
   }
 
   async show(fingerprint) {
@@ -117,27 +118,28 @@ export class Findings {
     return finding;
   }
 
-  create(args, { customMission } = {}) {
-    return this.#exclusive(() => this.#create(args, customMission));
+  create(args, { customMission, network = 'private', txIds = [] } = {}) {
+    return this.#exclusive(() => this.#create(args, customMission, network, txIds));
   }
 
-  async #create({ title, repro, evidence, security = false }, customMission) {
+  async #create({ title, repro, evidence, security = false }, customMission, network, txIds) {
     title = requiredText(title, 160, 'a title');
     const steps = requiredText(repro?.steps, 8_000, 'reproduction steps');
     evidence = requiredText(evidence, 12_000, 'evidence');
     const mission = repro?.mission;
     if (!(mission === customMission || scenarios.some(item => item.id === mission)) || typeof mission !== 'string' ||
         typeof security !== 'boolean') {
-      throw new Error('Choose a private Challenge mission as the reproduction and classify the finding.');
+      throw new Error('Choose a Challenge mission as the reproduction and classify the finding.');
     }
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([title.toLowerCase().replace(/\s+/g, ' '), mission, security])).digest('hex');
+      .update(JSON.stringify([title.toLowerCase().replace(/\s+/g, ' '), mission, security, ...(network === 'testnet' ? [network] : [])])).digest('hex');
     await privateDir(this.directory);
     const file = join(this.directory, fingerprint + '.json');
     const existing = await readJson(file);
     if (existing) return existing;
     const finding = { fingerprint, title, repro: { mission, steps }, evidence, security,
-      status: security ? 'private' : 'draft', createdAt: new Date().toISOString() };
+      status: security ? 'private' : 'draft', createdAt: new Date().toISOString(),
+      ...(network === 'testnet' && { network, txIds: [...new Set(txIds)].filter(id => fingerprintPattern.test(id)).slice(-100) }) };
     await writeJson(file, finding);
     return finding;
   }
@@ -198,13 +200,17 @@ export class Findings {
   }
 
   /** Records that one mission run reported this finding; returns how many separate runs have reported it. */
-  confirmRun(fingerprint, run) {
+  confirmRun(fingerprint, run, { txIds = [] } = {}) {
     return this.#exclusive(async () => {
       const file = join(this.directory, fingerprint + '.json');
       const finding = await readJson(file);
       if (!finding) return 0;
       const runs = [...new Set([...(finding.reportRuns ?? []), run])].slice(-10);
-      if (runs.length !== finding.reportRuns?.length) await writeJson(file, { ...finding, reportRuns: runs });
+      const transactions = finding.network === 'testnet' ? [...new Set([...(finding.txIds ?? []), ...txIds])]
+        .filter(id => fingerprintPattern.test(id)).slice(-100) : [];
+      if (runs.length !== finding.reportRuns?.length || transactions.length || finding.txIds?.length) {
+        await writeJson(file, { ...finding, reportRuns: runs, ...(finding.network === 'testnet' && { txIds: transactions }) });
+      }
       return runs.length;
     });
   }

@@ -6,7 +6,6 @@ import { bufferToBigInt } from 'trac-msb/src/utils/amountSerialization.js';
 import { readLocalSigned, validatorStatus } from './node.mjs';
 import { amountInUnits, assertTestnetWriter, tnk, waitFor } from './rails.mjs';
 import { readJson, writeJson } from './storage.mjs';
-
 import { testnetFee, testnetStake, testnetMissionLimits } from './mission-network.mjs';
 export { testnetFee, testnetStake, testnetJoinCost } from './mission-network.mjs';
 const defaultBudget = '1';
@@ -107,6 +106,9 @@ export class TestnetWrites {
     const cap = amountInUnits(budget ?? saved?.cap ?? defaultBudget, { allowZero: true });
     const used = amountInUnits(saved?.used ?? '0', { allowZero: true });
     if (cap < used) throw new Error('The testnet TNK budget cannot be lower than the amount already reserved.');
+    if (saved?.mission && cap < used + amountInUnits(saved.mission.feesLeft, { allowZero: true })) {
+      throw new Error('The testnet TNK budget must leave room to return the previous mission’s TNK.');
+    }
     this.#ledger = saved ?? { address: this.address, used: '0', transactions: {} };
     await this.#save({ ...this.#ledger, cap: tnk(cap) });
   }

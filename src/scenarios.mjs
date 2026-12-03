@@ -13,6 +13,8 @@ import { amount, balance, checkBurn, fee, principal, rpcSuccess, snapshot } from
 import { networkMissions } from './network-missions.mjs';
 import { performanceMissions } from './performance-missions.mjs';
 import { assertPrivate, tnk } from './rails.mjs';
+import { testnetEndpoints, testnetEpochs, testnetInsufficient, testnetTransfers, testnetValidator, testnetValidatorReady } from './public-checks.mjs';
+import { confirmationMs, epochMs } from './testnet-transport.mjs';
 import { resultCodeMission } from './result-code-mission.mjs';
 import { subnetMission } from './subnet-mission.mjs';
 import { readyValidator, transfer } from './transactions.mjs';
@@ -76,6 +78,21 @@ async function endpoints({ network, artifacts, signal }) {
   return { ...result, ...(mismatches.length && { message: 'RPC mismatch at ' + mismatches.map(row => row.endpoint).join(', ') + '.' }) };
 }
 
+const perTestnet = (runTestnet, fees, temporary, confirmations, epochs = 0, peers) => ({
+  testnet: true, runTestnet, testnetBudget: { fees, temporary }, ...(peers && { testnetPeers: peers }),
+  testnetSeconds: config => Math.ceil((confirmationMs(config) * confirmations + epochMs(config) * epochs) / 1000),
+});
+const onTestnet = {
+  transfers: perTestnet(testnetTransfers, '0.09', '0.10', 3),
+  'transfer-insufficient': perTestnet(testnetInsufficient, '0.09', '0.04', 3),
+  endpoints: perTestnet(testnetEndpoints, '0', '0', 1),
+  epochs: perTestnet(testnetEpochs, '0', '0', 1, 3),
+  'v1-result-codes': perTestnet(resultCodeMission.run, '0', '0', 1),
+  'validator-publication': {
+    ...perTestnet(testnetValidator, '0.12', '0.30', 5, 0, 2), testnetReady: testnetValidatorReady,
+  },
+};
+
 export const scenarios = [
   { id: 'transfers', area: 'transactions', label: 'Transfer and self-transfer', seconds: 45, tnk: '0.16', writes: 2, peers: 2,
     passRule: 'The sender pays principal plus the network fee. A self-transfer pays only the fee. The signed balance and fee splits agree across nodes.', run: transfers },
@@ -90,4 +107,4 @@ export const scenarios = [
   subnetMission,
   ...networkMissions,
   ...performanceMissions,
-];
+].map(scenario => ({ testnet: false, ...scenario, ...onTestnet[scenario.id] }));
