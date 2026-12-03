@@ -1,4 +1,5 @@
 import { errorMonitor, once } from 'node:events';
+import { checkUdp, udpBlockedMessage, udpRefused } from './udp-check.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { join } from 'node:path';
@@ -152,6 +153,8 @@ export function watchPublicPeers(node) {
       timer = setTimeout(() => {
         timer = undefined;
         discovery.timedOut = swarm.connections.size === 0;
+        // Tell a machine that refuses UDP apart from one that simply found no peers yet.
+        if (discovery.timedOut) checkUdp().then(udp => { discovery.udpBlocked = udpRefused(udp) ? udp.code : null; }, () => {});
       }, NO_PEERS_MS);
       timer.unref?.();
     }
@@ -235,6 +238,8 @@ export function nodeHealth(node, mode, rpc, now = Date.now()) {
   if (frozen) {
     status.frozen = frozen;
     status.warning = frozenWarning(frozen);
+  } else if (discovery?.timedOut && discovery.udpBlocked) {
+    status.warning = udpBlockedMessage(discovery.udpBlocked);
   } else if (discovery?.timedOut) {
     status.warning = 'No peers found after 60 s. The testnet node finds peers over UDP. Check that this machine allows outbound UDP.';
     if (discovery.code) status.warning += ' Socket error (' + discovery.code + ').';

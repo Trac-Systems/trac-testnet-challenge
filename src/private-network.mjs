@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { checkUdp, udpBlockedMessage, udpRefused } from './udp-check.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -73,6 +74,8 @@ export class PrivateNetwork {
 
   async open({ signal } = {}) {
     signal?.throwIfAborted();
+    const udp = await checkUdp();
+    if (udpRefused(udp)) throw new Error(udpBlockedMessage(udp.code));
     this.directory = await mkdtemp(join(this.data, 'private-'));
     try {
       this.dht = await createDht(3, { host: HOST });
