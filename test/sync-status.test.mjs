@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { errorMonitor, EventEmitter } from 'node:events';
 import test from 'node:test';
-import { nodeStatus, sampleSync, SYNC_SAMPLE_MS, SYNCED_GRACE_MS, watchPublicPeers } from '../src/node.mjs';
+import { FROZEN_MS, nodeStatus, sampleSync, SYNC_SAMPLE_MS, SYNCED_GRACE_MS, watchPublicPeers } from '../src/node.mjs';
 import { panels } from '../src/panels.mjs';
 
 function fakeNode(lengths, state = 'ok') {
   return {
-    signed: lengths[0], unsigned: lengths[1], state,
-    replicationStatus() { return { connections: 3, stall: { state: this.state } }; },
+    signed: lengths[0], unsigned: lengths[1], stallState: state, connections: 3, systemLength: 10,
+    replicationStatus() { return { connections: this.connections, stall: { state: this.stallState, systemLength: this.systemLength } }; },
     getConfirmedLength() { return this.signed; },
     getUnconfirmedLength() { return this.unsigned; },
     async getCurrentEpoch() { return 1; },
+    state: { getAdminEntry: async () => null },
   };
 }
 
@@ -22,7 +23,7 @@ test('a live node stays synced between confirmation rounds and turns syncing whe
   assert.equal((await nodeStatus(node, 'private', undefined, SYNCED_GRACE_MS + 1)).synced, false);
   node.signed = 110; // Caught up again.
   assert.equal((await nodeStatus(node, 'private', undefined, SYNCED_GRACE_MS + 2)).synced, true);
-  node.state = 'stalled';
+  node.stallState = 'stalled';
   assert.equal((await nodeStatus(node, 'private', undefined, SYNCED_GRACE_MS + 3)).synced, false);
 });
 
@@ -53,6 +54,55 @@ test('a node catching up from far behind does not read as synced while its uncon
     node.signed += 2_000; node.unsigned += 3_000;
     assert.equal((await nodeStatus(node, 'testnet-free', undefined, step * SYNC_SAMPLE_MS)).synced, false);
   }
+});
+
+test('equal testnet lengths become frozen after five minutes and progress clears the warning', async () => {
+  const node = fakeNode([100, 100]);
+  const status = now => nodeStatus(node, 'testnet', undefined, now);
+  assert.equal((await status(0)).synced, true);
+  assert.equal((await status(FROZEN_MS - 1)).synced, true);
+  const frozen = await status(FROZEN_MS);
+  assert.equal(frozen.synced, false);
+  assert.deepEqual(frozen.frozen, { since: new Date(0).toISOString(), minutes: 5 });
+  assert.equal(frozen.warning, 'No new testnet data for 5 min. The Challenge reconnects the node automatically.');
+  const lead = panels({ node: frozen, wallet: {}, validator: { state: 'none', stake: '0' },
+    privateNetwork: {}, missions: [], results: [], findings: [] }).node.lead;
+  assert.equal(lead.value, 'Testnet data stalled');
+  assert.equal(lead.caption, frozen.warning);
+  node.signed++;
+  node.unsigned++;
+  assert.equal((await status(FROZEN_MS + 1)).synced, true);
+  assert.equal((await status(FROZEN_MS + 1)).frozen, undefined);
+});
+
+test('replication progress on any tracked length prevents a testnet freeze', async () => {
+  for (const length of ['signed', 'unsigned', 'systemLength']) {
+    const node = fakeNode([100, 100]);
+    const status = now => nodeStatus(node, 'testnet', undefined, now);
+    await status(0);
+    for (let step = 1; step <= 10; step++) {
+      node[length]++;
+      const current = await status(step * 60_000);
+      assert.equal(current.frozen, undefined, length);
+      if (length === 'systemLength') assert.equal(current.synced, true);
+    }
+  }
+});
+
+test('disconnected testnet time does not count toward freezing and private nodes can stay idle', async () => {
+  const node = fakeNode([100, 100]);
+  await nodeStatus(node, 'testnet', undefined, 0);
+  node.connections = 0;
+  assert.equal((await nodeStatus(node, 'testnet', undefined, FROZEN_MS * 2)).frozen, undefined);
+  node.connections = 3;
+  assert.equal((await nodeStatus(node, 'testnet', undefined, FROZEN_MS * 3)).synced, true);
+  assert.equal((await nodeStatus(node, 'testnet', undefined, FROZEN_MS * 4)).synced, false);
+
+  const privateNode = fakeNode([100, 100]);
+  await nodeStatus(privateNode, 'private', undefined, 0);
+  const idle = await nodeStatus(privateNode, 'private', undefined, FROZEN_MS * 10);
+  assert.equal(idle.synced, true);
+  assert.equal(idle.frozen, undefined);
 });
 
 function publicNode() {
