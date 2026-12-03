@@ -3,12 +3,13 @@ import { EventEmitter, once } from 'node:events';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pluginKit } from './mission-kit.mjs';
+import { readPluginMeta } from './plugin-meta.mjs';
 import { runPlugin } from './plugin-process.mjs';
 import { Plugins } from './plugins.mjs';
 import { amountInUnits, assertPrivate, tnk } from './rails.mjs';
 import { readJson, writeJson } from './storage.mjs';
 import { scenarios } from './scenarios.mjs';
-import { maxMissionSeconds, missionFocus, testAreas } from './mission-options.mjs';
+import { defaultExploreSeconds, maxAutopilotSeconds, maxMissionSeconds, missionFocus, testAreas } from './mission-options.mjs';
 import { maxPerformanceSeconds, performanceArea, performanceCapacity, performanceOptions, performanceProfiles } from './performance-options.mjs';
 import { PrivateNetwork } from './private-network.mjs';
 import { generateWallet } from './wallet.mjs';
@@ -18,6 +19,35 @@ const coveredUnits = value => amountInUnits(value, { allowZero: true });
 const totalBudget = selected => selected.reduce((sum, entry) => sum + coveredUnits(entry.tnk), 0n);
 export const autopilotBudget = tnk(totalBudget(scenarios.filter(scenario => scenario.area !== performanceArea)));
 const defaultSettings = { explore: true, pluginTnkCap: '0.25', autoIssueDailyLimit: 3, contact: '' };
+const scenarioAreas = new Map(scenarios.map(({ id, area }) => [id, area]));
+
+function savedCoverage(results) {
+  const coverage = Object.fromEntries(testAreas.map(([area]) => [area, 0]));
+  for (const result of results) {
+    if (result.state === 'blocked') continue;
+    let area = scenarioAreas.get(result.mission);
+    if (result.plugin?.source) {
+      try {
+        area = readPluginMeta(result.plugin.source)?.area;
+      } catch {
+        continue;
+      }
+    }
+    if (Object.hasOwn(coverage, area)) coverage[area]++;
+  }
+  return coverage;
+}
+
+async function waitForValue(seconds, read) {
+  const deadline = performance.now() + seconds * 1000;
+  for (;;) {
+    const value = read();
+    if (value) return value;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return null;
+    await delay(Math.min(100, remaining));
+  }
+}
 
 function updateSettings(current, changes) {
   if (Object.keys(changes).some(key => !Object.hasOwn(defaultSettings, key))) throw new Error('Choose a listed mission setting.');
@@ -113,20 +143,23 @@ export class Missions {
       capacity: performanceCapacity(results.find(result => result.mission === 'performance-load')), results };
   }
 
-  start(network, { id, focus = 'all', seconds, minutes, tnk: amount, writesPerSecond, ...options } = {}, { autopilot = false } = {}) {
+  start(network, { id, focus = 'all', seconds, minutes, tnk: amount, writesPerSecond, skipBuiltIns = false, ...options } = {},
+    { autopilot = false } = {}) {
     if (this.active) throw new Error('A mission is already running.');
     focus = focusIds.get(focus);
     if (!focus) throw new Error('Choose a listed mission area.');
+    if (autopilot && typeof skipBuiltIns !== 'boolean') throw new Error('Set skipBuiltIns to true or false.');
+    const exploreOnly = autopilot && skipBuiltIns;
     const custom = this.plugins.entries.get(id);
-    const selected = custom ? [custom] : scenarios.filter(scenario => id ? scenario.id === id :
+    const selected = exploreOnly ? [] : custom ? [custom] : scenarios.filter(scenario => id ? scenario.id === id :
       focus === 'all' ? scenario.area !== performanceArea : scenario.area === focus);
-    if (selected.length === 0) throw new Error('Choose a listed mission.');
-    const performanceRun = !custom && selected[0].area === performanceArea;
-    const explore = autopilot && this.settings.explore;
+    if (!selected.length && !exploreOnly) throw new Error('Choose a listed mission.');
+    const performanceRun = !custom && selected[0]?.area === performanceArea;
+    const explore = autopilot && (exploreOnly || this.settings.explore);
     if (performanceRun && writesPerSecond !== undefined) throw new Error('Performance checks use the rates defined for each check.');
     if (!performanceRun) {
       if (network) assertPrivate(network.primary);
-      if (!custom && !network) throw new Error('Start the private network first.');
+      if (!custom && !network && !exploreOnly) throw new Error('Start the private network first.');
       if (options.long || options.p95Ms !== undefined || options.errorPercent !== undefined) {
         throw new Error('These options apply to performance checks.');
       }
@@ -143,27 +176,30 @@ export class Missions {
     if (custom && required > pluginCap) throw new Error('The plugin requires more than the configured per-run TNK cap of ' + tnk(pluginCap) + '.');
     const requestedCap = amount === undefined ? required + (explore ? pluginCap : 0n) : coveredUnits(amount);
     if (requestedCap < required) throw new Error('The selected missions require a TNK budget of at least ' + tnk(required) + '.');
-    const cap = custom ? required : requestedCap;
+    const cap = custom ? required : exploreOnly && requestedCap > pluginCap ? pluginCap : requestedCap;
     const performanceConfig = performanceRun ? performanceOptions(options) : null;
     const profile = performanceConfig?.profile;
     const settings = performanceProfiles[profile];
-    const maxSeconds = profile === 'long' ? maxPerformanceSeconds : custom ? custom.seconds : maxMissionSeconds;
-    const defaultSeconds = explore ? maxSeconds : Math.min(maxSeconds, selected.reduce((sum, entry) =>
+    const missionLimit = profile === 'long' ? maxPerformanceSeconds : custom ? custom.seconds : maxMissionSeconds;
+    const maxSeconds = autopilot ? maxAutopilotSeconds : missionLimit;
+    const defaultSeconds = explore ? defaultExploreSeconds : Math.min(missionLimit, selected.reduce((sum, entry) =>
       sum + (settings ? settings.seconds[entry.profileIndex] : entry.seconds), 0));
     const time = timeBudget(seconds, minutes, maxSeconds, defaultSeconds);
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(time * 1000)]);
-    const job = { id: randomUUID(), controller, signal, mission: selected[0].id, startedAt: new Date().toISOString(),
+    const job = { id: randomUUID(), controller, signal, mission: selected[0]?.id, startedAt: new Date().toISOString(),
       cap: tnk(cap), remaining: cap, seconds: time, deadline: performance.now() + time * 1000, profile,
-      ...(autopilot && { phase: 'built-ins', explore, rounds: 0, coverage: Object.fromEntries(testAreas.map(([area]) => [area, 0])),
-        queue: new EventEmitter(), pluginCap, autoIssueDailyLimit: this.settings.autoIssueDailyLimit }) };
+      ...(autopilot && { phase: exploreOnly ? 'explore' : 'built-ins', explore, rounds: 0, coverage: savedCoverage(this.results),
+        queue: new EventEmitter(), ready: Promise.withResolvers(), pluginCap, autoIssueDailyLimit: this.settings.autoIssueDailyLimit }) };
     this.active = job;
     job.done = this.#run(job, network, selected, { signal, writesPerSecond, settings, limits: performanceConfig?.limits })
       .finally(() => {
         if (autopilot) {
-          const reason = job.controller.signal.aborted ? 'stopped' : signal.aborted ? 'time-budget' :
+          job.reason = job.controller.signal.aborted ? 'stopped' : signal.aborted ? 'time-budget' :
             job.explore && job.remaining === 0n ? 'tnk-budget' : 'complete';
-          this.lastAutopilot = { ...this.#progress(job), phase: 'finished', reason };
+          job.phase = 'finished';
+          this.lastAutopilot = this.#progress(job);
+          job.ready.resolve(this.lastAutopilot);
         }
         this.active = null;
       });
@@ -186,11 +222,22 @@ export class Missions {
       ? { instruction: explorationSteps, suggestedAreas, pluginTnkCap: tnk(job.remaining < job.pluginCap ? job.remaining : job.pluginCap) }
       : undefined;
     return { id: job.id, phase: job.phase, rounds: job.rounds, coverage: { ...job.coverage },
-      remainingSeconds, remainingTnk: tnk(job.remaining), ...(next && { next }) };
+      remainingSeconds, remainingTnk: tnk(job.remaining), ...(next && { next }), ...(job.reason && { reason: job.reason }) };
   }
 
   autopilotStatus() {
     return this.active?.phase ? this.#progress(this.active) : this.lastAutopilot;
+  }
+
+  waitForAutopilot(job, seconds) {
+    const timer = new AbortController();
+    const timeout = delay(seconds * 1000, undefined, { signal: timer.signal });
+    return Promise.race([job.ready.promise, timeout]).then(progress => progress ?? this.#progress(job))
+      .finally(() => timer.abort());
+  }
+
+  waitForResult(status, id, previous, seconds) {
+    return waitForValue(seconds, () => this.results.find(result => result.mission === id && result.run === status.id && result !== previous));
   }
 
   queuePlugin({ id, seconds, minutes, tnk: amount, writesPerSecond, long, p95Ms, errorPercent }) {
@@ -234,6 +281,7 @@ export class Missions {
     while (!signal.aborted && job.remaining > 0n) {
       job.mission = undefined;
       job.waiting = true;
+      if (job.rounds === 0) job.ready.resolve(this.#progress(job));
       const [plugin] = await once(job.queue, 'plugin', { signal }).catch(error => {
         if (signal.aborted) return [];
         throw error;
@@ -344,8 +392,9 @@ export class Missions {
       ...(scenario.custom && { plugin: scenario.plugin, logs, reports: [...reports] }),
       ...(settings && { profile: job.profile, seconds, cpuSeconds, elapsedMs: Math.round(performance.now() - began),
         cpuMs: Math.round(usedCpuMs() + childCpuMs) }) };
-    this.results = [result, ...this.results].slice(0, 100);
-    await writeJson(this.file, this.results);
+    const results = [result, ...this.results].slice(0, 100);
+    await writeJson(this.file, results);
+    this.results = results;
     return result;
   }
 }

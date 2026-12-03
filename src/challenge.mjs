@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { checkEndpoints } from './endpoints.mjs';
 import { Findings } from './findings.mjs';
 import { Missions } from './missions.mjs';
-import { testnetFaucet } from './mission-options.mjs';
+import { maxWaitSeconds, testnetFaucet } from './mission-options.mjs';
 import { nodeStatus, sampleSync, SYNC_SAMPLE_MS, startBetaReader, startBetaWallet, validatorStatus, walletStatus } from './node.mjs';
 import { panels } from './panels.mjs';
 import { PrivateNetwork } from './private-network.mjs';
@@ -20,6 +20,13 @@ import { fileWhitelistRequest, whitelistIssues } from './whitelist-requests.mjs'
 // After a whitelist request with the user's 0.33 TNK consent, check this often and join once whitelisted.
 export const AUTO_JOIN_MS = 60_000;
 const SUBMIT_GRACE_MS = 10 * 60_000;
+
+function waitBudget(seconds) {
+  if (seconds !== undefined && (!Number.isInteger(seconds) || seconds < 1 || seconds > maxWaitSeconds)) {
+    throw new Error('Choose a wait between 1 and ' + maxWaitSeconds + ' seconds.');
+  }
+  return seconds;
+}
 
 /** A one-line answer for "Check again" (the hub shows the tool's message; without one it said "The app ran the tool"). */
 export function whitelistMessage({ state, stake, request }) {
@@ -144,7 +151,8 @@ export class Challenge {
       ...node, wallet, validator, ...(spending && { spending }), privateNetwork, active, autopilot, automaticIssues,
       missionSettings: this.missions.settings,
       panels: panels({ node, wallet, validator, privateNetwork, missions: missionList, results: this.missions.results,
-        findings, active, autopilot, automaticIssues, autopilotBudget: this.missions.autopilotBudget(), spending }),
+        findings, active, autopilot, automaticIssues, autopilotBudget: this.missions.autopilotBudget(),
+        explore: this.missions.settings.explore, spending }),
     };
   }
 
@@ -405,17 +413,28 @@ export class Challenge {
       case 'performance_results': return this.missions.performanceResults(args.run);
       case 'performance_run':
         return this.#mutate(() => this.missions.start(this.#missionNetwork(), { ...args, id: undefined, focus: 'performance' }));
-      case 'mission_run':
-        return this.#exclusive(() => {
+      case 'mission_run': {
+        const wait = waitBudget(args.waitSeconds);
+        const { status, previous } = await this.#exclusive(() => {
           if (this.#closing) throw new Error('The Challenge is stopping.');
           if (typeof args.id !== 'string') throw new Error('Choose a listed mission.');
           const network = this.#missionNetwork();
-          return this.missions.active ? this.missions.queuePlugin(args) : this.missions.start(network, args);
+          const previous = wait && this.missions.results.find(result => result.mission === args.id);
+          const status = this.missions.active ? this.missions.queuePlugin(args) : this.missions.start(network, args);
+          return { status, previous };
         });
-      case 'autopilot': return this.#mutate(async () => {
-        if (!this.network) await this.#up({});
-        return this.missions.start(this.#missionNetwork(), { ...args, id: undefined }, { autopilot: true });
-      });
+        if (wait === undefined) return status;
+        return { status, result: await this.missions.waitForResult(status, args.id, previous, wait) };
+      }
+      case 'autopilot': {
+        const wait = waitBudget(args.waitSeconds);
+        const { status, job } = await this.#mutate(async () => {
+          if (!this.network && (args.skipBuiltIns === undefined || args.skipBuiltIns === false)) await this.#up({});
+          const status = this.missions.start(this.#missionNetwork(), { ...args, id: undefined }, { autopilot: true });
+          return { status, job: this.missions.active };
+        });
+        return wait === undefined ? status : this.missions.waitForAutopilot(job, wait);
+      }
       case 'mission_stop': return this.missions.stop();
       case 'findings': return { items: await this.findings.list() };
       case 'finding_create': return this.#exclusive(() => this.findings.create(args,

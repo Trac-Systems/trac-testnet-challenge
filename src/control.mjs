@@ -5,6 +5,7 @@ import { appendFile, link, mkdtemp, open, readFile, rename, rm, writeFile } from
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Challenge } from './challenge.mjs';
+import { maxWaitSeconds } from './mission-options.mjs';
 import { HOST, networkMode, READER_LIMIT_MS } from './rails.mjs';
 import { controlPath, privateDir, processAlive, readJson, writeJson } from './storage.mjs';
 
@@ -178,7 +179,10 @@ export async function serve(data, mode, { installSignals = true, hardExit = code
   }
 }
 
-export async function callControl(data, name, args = {}, { fetcher = fetch, timeout = 150_000 } = {}) {
+export async function callControl(data, name, args = {}, { fetcher = fetch, timeout } = {}) {
+  const wait = args?.waitSeconds;
+  const waiting = (name === 'mission_run' || name === 'autopilot') && Number.isInteger(wait) && wait >= 1 && wait <= maxWaitSeconds;
+  timeout ??= 150_000 + (waiting ? wait * 1000 : 0);
   const info = await readJson(controlPath(data, 'info'));
   if (!info || !Number.isInteger(info.port) || info.port < 1 || info.port > 65535 || !processAlive(info.pid)) {
     throw new Error('The Challenge is not running.');

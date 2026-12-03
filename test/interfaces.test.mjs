@@ -47,6 +47,11 @@ test('MCP exposes Challenge tools with schemas and keeps submission confirmation
     assert.ok(tools.some(tool => tool.name === 'challenge_mission_' + name));
   }
   const performance = tools.find(tool => tool.name === 'challenge_performance_run');
+  for (const name of ['mission_run', 'autopilot']) {
+    const tool = tools.find(tool => tool.name === 'challenge_' + name);
+    assert.deepEqual(tool.inputSchema.properties.waitSeconds, { type: 'integer', minimum: 1, maximum: 300 });
+  }
+  assert.equal(tools.find(tool => tool.name === 'challenge_autopilot').inputSchema.properties.skipBuiltIns.type, 'boolean');
   assert.deepEqual(performance.inputSchema.properties.long, { type: 'boolean' });
   assert.ok(tools.find(tool => tool.name === 'challenge_performance_results').annotations.readOnlyHint);
   assert.ok(tools.find(tool => tool.name === 'challenge_testnet_quote').annotations.readOnlyHint);

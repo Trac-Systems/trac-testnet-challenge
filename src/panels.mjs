@@ -1,5 +1,5 @@
 import { amountInUnits, tnk } from './rails.mjs';
-import { maxMissionSeconds, missionFocus, testAreas, testnetFaucet } from './mission-options.mjs';
+import { defaultExploreSeconds, maxMissionSeconds, missionFocus, testAreas, testnetFaucet } from './mission-options.mjs';
 import { performanceArea, performanceCapacity } from './performance-options.mjs';
 import { testnetFee, testnetJoinCost, testnetStake } from './testnet-writes.mjs';
 import { msbVersion } from './versions.mjs';
@@ -77,7 +77,8 @@ function depositPanel(wallet) {
   };
 }
 
-export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active, autopilot, automaticIssues, autopilotBudget, spending }) {
+export function panels({ node, wallet, validator, privateNetwork, missions, results, findings, active, autopilot, automaticIssues,
+  autopilotBudget, explore = true, spending }) {
   const online = Boolean(node.rpc);
   const walletSetup = node.testnetSession === 'setup';
   const checks = testAreas.map(([id, label]) => {
@@ -158,7 +159,7 @@ export function panels({ node, wallet, validator, privateNetwork, missions, resu
       fields: active ? [] : [
         { name: 'focus', label: 'Focus', type: 'select',
           options: missionFocus.filter(([id]) => id !== performanceArea).map(([, label]) => label), value: 'All' },
-        { name: 'minutes', label: 'Time budget (minutes)', type: 'number', value: maxMissionSeconds / 60 },
+        { name: 'minutes', label: 'Time budget (minutes)', type: 'number', value: (explore ? defaultExploreSeconds : maxMissionSeconds) / 60 },
         { name: 'tnk', label: 'TNK budget', type: 'text', value: autopilotBudget },
       ],
       submit: active ? { label: 'Stop autopilot', to: 'tool', tool: 'challenge_mission_stop' }

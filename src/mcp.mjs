@@ -2,6 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { callControl } from './control.mjs';
+import { maxWaitSeconds } from './mission-options.mjs';
 import { START_PROMPT } from './start-prompt.mjs';
 import { challengeVersion } from './versions.mjs';
 
@@ -12,6 +13,7 @@ const boolean = { type: 'boolean' };
 const performanceOptions = { long: boolean, p95Ms: integer, errorPercent: { type: 'number' } };
 const timeOptions = { seconds: integer, minutes: { type: 'number' }, tnk: string };
 const missionOptions = { ...timeOptions, writesPerSecond: integer, ...performanceOptions };
+const waitSeconds = { type: 'integer', minimum: 1, maximum: maxWaitSeconds };
 const notices = { read: { readOnlyHint: true }, local: { openWorldHint: false } };
 const testnetConsent = { confirmTnk: { type: 'string', description: 'Exact user-approved total TNK from challenge_testnet_quote.' }, previousTx: hash };
 const toolPrefix = 'challenge_';
@@ -59,9 +61,10 @@ const specs = [
   ['mission_delete', 'Delete a saved custom mission.', { id: string }, ['id'], 'local'],
   ['mission_settings', 'Read or save Explore limits and optional contact information sent with findings.',
     { explore: boolean, pluginTnkCap: string, autoIssueDailyLimit: integer, contact: { type: 'string', maxLength: 100 } }, [], 'local'],
-  ['mission_run', 'Start one bounded private mission. A custom mission runs its saved JavaScript now, as a normal Node process under your user account with network access (not sandboxed), within its time, memory and TNK limits.', { id: string, ...missionOptions }, ['id'], 'local'],
+  ['mission_run', 'Start one bounded private mission. Set waitSeconds to wait for its result. A custom mission runs its saved JavaScript as a normal Node process under your user account with network access (not sandboxed), within its time, memory and TNK limits.', { id: string, ...missionOptions, waitSeconds }, ['id'], 'local'],
   ['mission_stop', 'Stop the active private mission.', {}, [], 'local'],
-  ['autopilot', 'Run built-in checks, then guide functional exploration within the remaining budget.', { focus: string, ...missionOptions }, [], 'local'],
+  ['autopilot', 'Run built-in checks, then explore for up to 60 minutes. Set skipBuiltIns to go straight to Explore and waitSeconds to wait until Explore is ready or the run ends.',
+    { focus: string, ...missionOptions, skipBuiltIns: boolean, waitSeconds }, [], 'local'],
   ['performance_run', 'Start the five checks on disposable private networks. Set long for the full load and ten-minute run.',
     { ...timeOptions, ...performanceOptions }, [], 'local'],
   ['performance_results', 'Read private Performance results and capacity points.', { run: string }, [], 'read'],

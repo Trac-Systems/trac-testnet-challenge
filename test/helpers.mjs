@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 export const cliPath = resolve(import.meta.dirname, '../bin/challenge.mjs');
-const scratch = resolve(import.meta.dirname, '../.tmp');
+const scratch = process.env.CHALLENGE_TEST_TMP ?? resolve(import.meta.dirname, '../.tmp');
 const exec = promisify(execFile);
 
 export async function scratchDirectory(t) {

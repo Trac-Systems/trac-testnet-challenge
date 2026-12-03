@@ -6,6 +6,7 @@ import test from 'node:test';
 import { callControl, serve } from '../src/control.mjs';
 import { Challenge } from '../src/challenge.mjs';
 import { BETA_BOOTSTRAP, readerConfig, waitFor } from '../src/rails.mjs';
+import { writeJson } from '../src/storage.mjs';
 import { cli, scratchDirectory } from './helpers.mjs';
 
 const offlineIssues = {
@@ -222,12 +223,7 @@ test('autopilot runs built-ins first, then accepts functional checks and reports
   const challenge = new Challenge(data, 'private', { issueClient, relay });
   await challenge.start();
   try {
-    const { phase } = await challenge.call('autopilot', { focus: 'endpoints', seconds: 30, tnk: '0.2' });
-    assert.equal(phase, 'built-ins');
-    const progress = await waitFor('the first explore round', () => {
-      const value = challenge.missions.autopilotStatus();
-      return value.next && value;
-    });
+    const progress = await challenge.call('autopilot', { focus: 'endpoints', seconds: 30, tnk: '0.2', waitSeconds: 30 });
     assert.equal(challenge.missions.results[0].mission, 'endpoints');
     assert.equal(progress.phase, 'explore');
     assert.equal(progress.coverage.endpoints, 1);
@@ -267,12 +263,101 @@ test('autopilot runs built-ins first, then accepts functional checks and reports
     assert.deepEqual(await challenge.call('mission_stop'), { stopped: true });
     assert.equal(challenge.missions.autopilotStatus().reason, 'stopped');
     await challenge.call('mission_settings', { explore: false });
-    await challenge.call('autopilot', { focus: 'endpoints', seconds: 20 });
-    await challenge.missions.active?.done;
-    assert.equal(challenge.missions.autopilotStatus().reason, 'complete');
-    assert.equal(challenge.missions.autopilotStatus().rounds, 0);
-    assert.equal(challenge.missions.autopilotStatus().next, undefined);
+    const finished = await challenge.call('autopilot', { focus: 'endpoints', seconds: 20, waitSeconds: 20 });
+    assert.equal(finished.phase, 'finished');
+    assert.equal(finished.reason, 'complete');
+    assert.equal(finished.rounds, 0);
+    assert.equal(finished.next, undefined);
   } finally {
     await challenge.close();
   }
+});
+
+test('Explore can skip built-ins and run for up to an hour within the custom mission TNK cap', async t => {
+  const challenge = new Challenge(await scratchDirectory(t), 'private', { issueClient: offlineIssues });
+  t.after(() => challenge.close());
+  await challenge.start();
+  await challenge.call('mission_settings', { pluginTnkCap: '0.12', explore: false });
+  await assert.rejects(challenge.call('autopilot', { skipBuiltIns: 'true' }), /true or false/);
+  for (const options of [{ minutes: 61 }, { seconds: 3601 }, { minutes: 1, seconds: 60 }]) {
+    await assert.rejects(challenge.call('autopilot', { skipBuiltIns: true, ...options }), /3600|minutes or seconds/);
+  }
+  const progress = await challenge.call('autopilot', { skipBuiltIns: true, waitSeconds: 300 });
+  assert.equal(progress.phase, 'explore');
+  assert.ok(progress.next.instruction);
+  assert.equal(progress.remainingTnk, '0.12');
+  assert.equal(progress.next.pluginTnkCap, '0.12');
+  assert.equal(challenge.missions.status().seconds, 1800);
+  assert.equal((await challenge.call('network_status')).running, false);
+  assert.deepEqual((await challenge.call('mission_list')).results, []);
+  await challenge.call('mission_stop');
+
+  for (const options of [{ minutes: 60, tnk: '0.5' }, { seconds: 3600, tnk: '0.1' }]) {
+    const status = await challenge.call('autopilot', { skipBuiltIns: true, ...options });
+    assert.equal(status.seconds, 3600);
+    assert.equal(status.cap, options.minutes ? '0.12' : '0.1');
+    const id = 'short-check';
+    await challenge.call('mission_write', { id, source: source(id, 'return { ok: true };') });
+    await assert.rejects(challenge.call('mission_run', { id, seconds: 16 }), /between 1 and 15/);
+    await challenge.call('mission_stop');
+    await assert.rejects(challenge.call('mission_run', { id, minutes: 60 }), /between 1 and 15/);
+  }
+});
+
+test('Explore ranks areas using saved built-in and custom mission results', async t => {
+  const data = await scratchDirectory(t);
+  const id = 'archived-check';
+  const archived = source(id, 'throw new Error("Do not load past mission code.");').replace('"transactions"', '"epochs"');
+  await writeJson(join(data, 'missions.json'), [
+    { mission: 'transfers', state: 'pass' },
+    { mission: id, state: 'fail', plugin: { source: archived } },
+    { mission: 'endpoints', state: 'blocked' },
+    { mission: 'unknown', state: 'pass' },
+  ]);
+  const challenge = new Challenge(data, 'private', { issueClient: offlineIssues });
+  t.after(() => challenge.close());
+  await challenge.start();
+  const progress = await challenge.call('autopilot', { skipBuiltIns: true, waitSeconds: 1 });
+  assert.deepEqual(progress.coverage, { transactions: 1, htlc: 0, epochs: 1, endpoints: 0, subnets: 0, network: 0, performance: 0 });
+  assert.deepEqual(progress.next.suggestedAreas, ['htlc', 'endpoints', 'subnets', 'network', 'performance', 'transactions', 'epochs']);
+});
+
+test('mission waits return a fresh result and allow other control calls during a timeout', async t => {
+  const data = await scratchDirectory(t);
+  const daemon = await serve(data, 'private', { issueClient: offlineIssues, installSignals: false });
+  t.after(() => daemon.close());
+  const call = (name, args) => callControl(data, name, args);
+  const id = 'wait-check';
+  await call('mission_write', { id, source: source(id, 'return { ok: true };') });
+  for (const waitSeconds of [0, 301, 1.5, '1', null]) {
+    await assert.rejects(call('mission_run', { id, waitSeconds }), /wait between 1 and 300/);
+    await assert.rejects(call('autopilot', { skipBuiltIns: true, waitSeconds }), /wait between 1 and 300/);
+  }
+
+  const standalone = await call('mission_run', { id, waitSeconds: 5 });
+  assert.equal(standalone.result.mission, id);
+  assert.equal(standalone.result.run, standalone.status.id);
+  assert.equal(standalone.result.state, 'pass');
+  const progress = await call('autopilot', { skipBuiltIns: true, waitSeconds: 5 });
+  const queued = await call('mission_run', { id, waitSeconds: 5 });
+  assert.equal(queued.status.id, progress.id);
+  assert.equal(queued.result.run, progress.id);
+  assert.equal(queued.result.state, 'pass');
+
+  await call('mission_write', { id, source: source(id, 'await new Promise(resolve => setTimeout(resolve, 10_000));') });
+  const waiting = call('mission_run', { id, waitSeconds: 1 });
+  await waitFor('the mission to start', async () => (await call('status')).active?.mission === id);
+  const timedOut = await waiting;
+  assert.equal(timedOut.result, null);
+  assert.equal(timedOut.status.id, progress.id);
+  assert.equal(timedOut.status.mission, id);
+  assert.deepEqual(await call('mission_stop'), { stopped: true });
+  assert.equal((await call('mission_show', { id })).results[0].state, 'blocked');
+
+  const waitingForStop = call('mission_run', { id, waitSeconds: 5 });
+  await waitFor('the next mission to start', async () => (await call('status')).active?.mission === id);
+  assert.deepEqual(await call('mission_stop'), { stopped: true });
+  const stopped = await waitingForStop;
+  assert.equal(stopped.result.run, stopped.status.id);
+  assert.equal(stopped.result.state, 'blocked');
 });
