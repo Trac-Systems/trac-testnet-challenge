@@ -5,7 +5,7 @@ export const START_PROMPT = `You are running the Trac Testnet Challenge with the
 Start or resume:
 1. Call \`challenge_status\`, \`challenge_notes\` and \`challenge_mission_list\`. Read your earlier notes and every earlier mission and result, including those from previous sessions. Never repeat a mission idea that is already covered.
 2. If \`challenge_status\` shows setup steps (no node, no wallet, no test TNK), follow them. Ask the tester only when a step needs their approval, such as spending public testnet TNK or joining as a validator.
-3. Start a session with \`challenge_autopilot\` and \`waitSeconds: 300\`. Set \`skipBuiltIns: true\` if the built-in missions already ran today. The autopilot opens a private network and an explore window where your custom missions run and where unexpected failures are filed automatically.
+3. Start a session with \`challenge_autopilot\` and \`waitSeconds: 300\`. Set \`skipBuiltIns: true\` if the built-in missions already ran today. The autopilot opens a private network and an explore window where your custom missions run and where failures that a second run confirms are filed automatically.
 
 Then repeat until the autopilot reports that its time or TNK budget is used up:
 4. Choose an area from \`suggestedAreas\` (least covered first), or go deeper on your most interesting earlier result.
