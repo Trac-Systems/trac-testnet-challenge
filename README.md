@@ -49,6 +49,16 @@ AgentHub 0.2.0+ lists it on the **Keys** page and backs it up into a passphrase-
 The wallet lives in `~/.trac-testnet-challenge/node/keypair.json`. Back it up. Uninstalling the app in AgentHub never
 deletes it. Installs from the earlier "MSB Beta Lab" (`~/.msb-beta-lab`) are moved to the new folder automatically.
 
+## Troubleshooting
+
+If a connected testnet node receives no new data for five minutes, the Node panel shows a warning. A whitelist
+check during that time may reflect old data. After ten minutes without progress, the Challenge tries to reconnect
+the node using the same store and wallet. It tries at most once every 30 minutes.
+
+Run `challenge logs` to see recent MSB warnings, errors and events alongside Challenge activity. The file
+`<data>/logs/msb.log` also records peer connections, replication progress and stalled periods once a minute while
+the testnet node runs. When the file reaches 2 MiB, the Challenge keeps the previous copy as `msb.log.1`.
+
 ## License
 
 MIT. If the Challenge helps you, please star and fork this repo.

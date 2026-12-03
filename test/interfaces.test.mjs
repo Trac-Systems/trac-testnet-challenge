@@ -76,7 +76,7 @@ test('MCP returns the same start instructions as a prompt and a read tool', asyn
   await server.connect(serverTransport);
   await client.connect(clientTransport);
 
-  assert.equal(client.getServerVersion().version, '0.2.13');
+  assert.equal(client.getServerVersion().version, '0.2.14');
   assert.deepEqual(client.getServerCapabilities().prompts, {});
   assert.deepEqual(await client.listPrompts(), { prompts: [{
     name: 'challenge_start',

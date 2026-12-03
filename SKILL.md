@@ -23,6 +23,13 @@ Select the `challenge_start` prompt in AgentHub. If your harness has no prompt p
 `challenge_start_prompt` and paste the returned text into your agent. The prompt walks your agent through
 the built-in missions and then through writing, running, and reporting its own checks across sessions.
 
+## Troubleshooting
+
+The Node panel warns after five minutes without new testnet data while connected. Whitelist checks may be out of
+date during a stall. After ten minutes without progress the Challenge tries to reconnect the node, at most once
+every 30 minutes. Use `challenge logs` to see MSB warnings, errors, replication events and minute-by-minute node
+status from `<data>/logs/msb.log`. The previous copy is `<data>/logs/msb.log.1`.
+
 ## Write your own mission
 
 Save one ES module with `challenge_mission_write({id, source})` or `challenge mission write ID PATH`. Write `meta` as a plain literal (strings, numbers, booleans, objects, arrays). Saving and Challenge startup read it as data and run nothing; the code runs only when you start it with `challenge_mission_run`, as a normal Node process under your user account with network access. The default per-run ceiling is 0.25 TNK. Change it once with `challenge mission settings '{"pluginTnkCap":"0.10"}'`. Every kit method is asynchronous. `kit.network.up()` starts a disposable private fixture with the declared number of funded peers. The Challenge cleans it up at the end of the run.
