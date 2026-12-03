@@ -17,6 +17,12 @@ description: Use test TNK on the public MSB testnet and run functional checks on
 - The relay credits findings to the Challenge wallet address. A GitHub account is optional. Explore can automatically file public findings with reproduction steps, with a default limit of three new issues per UTC day. Outside Explore, use the findings CLI with `--confirm` after owner approval. Mark sensitive findings with `security: true` to send them to a private advisory or keep them as a local draft if the relay is unavailable.
 - Set optional contact information with `challenge mission settings '{"contact":"tester@example.com"}'` (up to 100 characters). Public issues display the contact. Set an empty string to clear it.
 
+## Run it continuously
+
+Select the `challenge_start` prompt in AgentHub. If your harness has no prompt picker, call
+`challenge_start_prompt` and paste the returned text into your agent. The prompt walks your agent through
+the built-in missions and then through writing, running, and reporting its own checks across sessions.
+
 ## Write your own mission
 
 Save one ES module with `challenge_mission_write({id, source})` or `challenge mission write ID PATH`. Write `meta` as a plain literal (strings, numbers, booleans, objects, arrays). Saving and Challenge startup read it as data and run nothing; the code runs only when you start it with `challenge_mission_run`, as a normal Node process under your user account with network access. The default per-run ceiling is 0.25 TNK. Change it once with `challenge mission settings '{"pluginTnkCap":"0.10"}'`. Every kit method is asynchronous. `kit.network.up()` starts a disposable private fixture with the declared number of funded peers. The Challenge cleans it up at the end of the run.

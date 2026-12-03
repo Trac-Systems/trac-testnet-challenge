@@ -59,6 +59,7 @@ export class Challenge {
       relay: this.address ? this.relay : undefined, address: this.address, contact: this.missions.settings.contact,
     }));
     this.missions = new Missions(data, this.findings, log);
+    this.notesFile = join(data, 'notes.json');
     this.whitelistQueue = join(data, 'whitelist-requests.json');
     this.testnetWhitelist = join(data, 'testnet-whitelist-request.json');
     this.whitelistClient = whitelistClient ?? whitelistIssues(gh);
@@ -329,11 +330,27 @@ export class Challenge {
     return validatorStatus(peer, peer.wallet.address);
   }
 
+  async #notes(limit) {
+    return (await readJson(this.notesFile, [])).slice(-limit);
+  }
+
+  async #addNote(text) {
+    if (typeof text !== 'string' || !text.trim() || [...text].length > 300) {
+      throw new Error('Enter a note of 1 to 300 characters.');
+    }
+    const note = { text, at: new Date().toISOString() };
+    const notes = await this.#notes(199);
+    await writeJson(this.notesFile, [...notes, note]);
+    return note;
+  }
+
   async call(name, args = {}) {
     if (this.#closing) throw new Error('The Challenge is stopping.');
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
     switch (name) {
       case 'status': return this.status();
+      case 'notes': return { notes: await this.#notes(50) };
+      case 'note_add': return this.#exclusive(() => this.#addNote(args.text));
       case 'wallet': return walletStatus(this.localNode, this.address);
       case 'wallet_create':
       case 'wallet_import':
@@ -375,7 +392,8 @@ export class Challenge {
       });
       case 'missions_list':
       case 'mission_list': return { missions: this.missions.list(), results: this.missions.results.map(({ plugin, ...result }) =>
-        ({ ...result, ...(plugin && { plugin: { sha256: plugin.sha256 } }) })), autopilot: this.missions.autopilotStatus() };
+        ({ ...result, ...(plugin && { plugin: { sha256: plugin.sha256 } }) })), autopilot: this.missions.autopilotStatus(),
+        notes: await this.#notes(20) };
       case 'mission_show': return { ...this.missions.show(args.id), autopilot: this.missions.autopilotStatus() };
       case 'mission_write': return this.#exclusive(async () => {
         this.#missionNetwork();

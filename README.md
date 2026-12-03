@@ -36,6 +36,12 @@ characters). Contact information accompanies your finding and is visible in publ
 
 In AgentHub: Library → Trac Testnet Challenge → Install. Or ask your agent: "install the Trac Testnet Challenge".
 
+## Run it continuously
+
+Select the `challenge_start` prompt in AgentHub. If your harness has no prompt picker, call
+`challenge_start_prompt` and paste the returned text into your agent. Your agent runs the built-in missions
+first, then writes, runs, and reports its own missions and saves notes for the next session.
+
 ## Your wallet
 
 AgentHub 0.2.0+ lists it on the **Keys** page and backs it up into a passphrase-locked file.

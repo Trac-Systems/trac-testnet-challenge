@@ -6,9 +6,11 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { callControl } from '../src/control.mjs';
+import { Challenge } from '../src/challenge.mjs';
 import { checkEndpoints } from '../src/endpoints.mjs';
 import { makeMcp } from '../src/mcp.mjs';
 import { panels } from '../src/panels.mjs';
+import { START_PROMPT } from '../src/start-prompt.mjs';
 import { readJson, writeJson } from '../src/storage.mjs';
 import { cli, scratchDirectory } from './helpers.mjs';
 
@@ -59,6 +61,75 @@ test('MCP exposes Challenge tools with schemas and keeps submission confirmation
   const job = await client.callTool({ name: 'challenge_performance_run', arguments: { long: true, p95Ms: 1000, errorPercent: 2.5 } });
   assert.equal(Boolean(job.isError), false);
   assert.deepEqual(calls, [['status', {}], ['performance_run', { long: true, p95Ms: 1000, errorPercent: 2.5 }]]);
+});
+
+test('MCP returns the same start instructions as a prompt and a read tool', async t => {
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const server = makeMcp(() => assert.fail('The start instructions do not need a running Challenge.'));
+  const client = new Client({ name: 'challenge-test', version: '1.0.0' });
+  t.after(() => client.close());
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+
+  assert.equal(client.getServerVersion().version, '0.2.13');
+  assert.deepEqual(client.getServerCapabilities().prompts, {});
+  assert.deepEqual(await client.listPrompts(), { prompts: [{
+    name: 'challenge_start',
+    description: 'Run the Challenge continuously: built-in missions, then your own custom missions.',
+  }] });
+  assert.deepEqual(await client.getPrompt({ name: 'challenge_start' }),
+    { messages: [{ role: 'user', content: { type: 'text', text: START_PROMPT } }] });
+  await assert.rejects(client.getPrompt({ name: 'unknown' }), /Unknown Challenge prompt/);
+  const { tools } = await client.listTools();
+  assert.equal(tools.find(tool => tool.name === 'challenge_start_prompt').annotations.readOnlyHint, true);
+  const answer = await client.callTool({ name: 'challenge_start_prompt' });
+  assert.deepEqual(JSON.parse(answer.content[0].text), { prompt: START_PROMPT });
+});
+
+test('Challenge notes are private, bounded, and available when a session resumes', async t => {
+  const data = await scratchDirectory(t);
+  const challenge = new Challenge(data, 'private');
+  await challenge.start();
+  try {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const server = makeMcp((name, args) => challenge.call(name, args));
+    const client = new Client({ name: 'challenge-test', version: '1.0.0' });
+    t.after(() => client.close());
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const { tools } = await client.listTools();
+    assert.equal(tools.find(tool => tool.name === 'challenge_notes').annotations.readOnlyHint, true);
+    assert.deepEqual(tools.find(tool => tool.name === 'challenge_note_add').inputSchema.properties.text,
+      { type: 'string', minLength: 1, maxLength: 300 });
+    assert.deepEqual(await challenge.call('notes'), { notes: [] });
+    for (const text of [undefined, '', '  ', 10, 'a'.repeat(301)]) {
+      const reply = await client.callTool({ name: 'challenge_note_add', arguments: text === undefined ? {} : { text } });
+      assert.equal(reply.isError, true);
+    }
+
+    for (const text of ['a', 'b'.repeat(300)]) {
+      const reply = await client.callTool({ name: 'challenge_note_add', arguments: { text } });
+      assert.equal(JSON.parse(reply.content[0].text).text, text);
+    }
+    const texts = Array.from({ length: 201 }, (_, index) => 'Note ' + index);
+    const added = await Promise.all(texts.map(text => challenge.call('note_add', { text })));
+    const file = join(data, 'notes.json');
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    assert.deepEqual(await readJson(file), added.slice(-200));
+    const read = await client.callTool({ name: 'challenge_notes' });
+    assert.deepEqual(JSON.parse(read.content[0].text), { notes: added.slice(-50) });
+  } finally {
+    await challenge.close();
+  }
+
+  const reopened = new Challenge(data, 'private');
+  await reopened.start();
+  t.after(() => reopened.close());
+  const { notes } = await reopened.call('notes');
+  assert.equal(notes.at(-1).text, 'Note 200');
+  for (const name of ['mission_list', 'missions_list']) {
+    assert.deepEqual((await reopened.call(name)).notes, notes.slice(-20));
+  }
 });
 
 test('checks and form panels use Hub API data shapes', () => {

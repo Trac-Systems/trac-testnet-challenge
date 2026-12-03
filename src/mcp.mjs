@@ -1,7 +1,9 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, GetPromptRequestSchema, ListPromptsRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { callControl } from './control.mjs';
+import { START_PROMPT } from './start-prompt.mjs';
+import { challengeVersion } from './versions.mjs';
 
 const string = { type: 'string' };
 const integer = { type: 'integer' };
@@ -13,8 +15,15 @@ const missionOptions = { ...timeOptions, writesPerSecond: integer, ...performanc
 const notices = { read: { readOnlyHint: true }, local: { openWorldHint: false } };
 const testnetConsent = { confirmTnk: { type: 'string', description: 'Exact user-approved total TNK from challenge_testnet_quote.' }, previousTx: hash };
 const toolPrefix = 'challenge_';
+const startPrompt = {
+  name: 'challenge_start',
+  description: 'Run the Challenge continuously: built-in missions, then your own custom missions.',
+};
 const specs = [
   ['status', 'Read the Challenge status.', {}, [], 'read'],
+  ['start_prompt', 'Read the instructions for running the Challenge continuously.', {}, [], 'read'],
+  ['notes', 'Read your latest 50 Challenge notes, newest last.', {}, [], 'read'],
+  ['note_add', 'Save a short note for a future Challenge session.', { text: { type: 'string', minLength: 1, maxLength: 300 } }, ['text'], 'local'],
   ['wallet', 'Read the wallet address and confirmed balance.', {}, [], 'read'],
   ['wallet_create', 'Create a Challenge wallet and connect it in a public testnet setup session.', {}, []],
   ['faucet_link', 'Check how this Challenge session is funded.', {}, [], 'read'],
@@ -71,13 +80,18 @@ const specs = [
 ];
 
 export function makeMcp(call) {
-  const server = new Server({ name: 'trac-testnet-challenge', version: '0.2.1' }, { capabilities: { tools: {} } });
+  const server = new Server({ name: 'trac-testnet-challenge', version: challengeVersion() }, { capabilities: { tools: {}, prompts: {} } });
   const tools = specs.map(([name, description, properties, required, hint]) => ({
     name: toolPrefix + name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false },
     annotations: notices[hint],
   }));
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
+  server.setRequestHandler(ListPromptsRequestSchema, () => ({ prompts: [startPrompt] }));
+  server.setRequestHandler(GetPromptRequestSchema, ({ params }) => {
+    if (params.name !== startPrompt.name) throw new Error('Unknown Challenge prompt.');
+    return { messages: [{ role: 'user', content: { type: 'text', text: START_PROMPT } }] };
+  });
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     try {
       const tool = tools.find(tool => tool.name === params.name);
@@ -94,7 +108,7 @@ export function makeMcp(call) {
             typeof value === schema.type;
         if (!valid || (schema.pattern && !new RegExp(schema.pattern).test(value))) throw new Error('Check the value of ' + key + '.');
       }
-      const result = await call(tool.name.slice(toolPrefix.length), args);
+      const result = tool.name === 'challenge_start_prompt' ? { prompt: START_PROMPT } : await call(tool.name.slice(toolPrefix.length), args);
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: error.message }] };
