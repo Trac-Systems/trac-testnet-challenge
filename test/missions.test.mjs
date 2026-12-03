@@ -253,6 +253,13 @@ test('autopilot runs built-ins first, then accepts functional checks and reports
     assert.equal(results[0].run, progress.id);
     assert.equal(results[0].reports.length, 2);
     assert.equal(autopilot.coverage.transactions, 1);
+    // One run only saves a draft; a second run that reports the same finding files it.
+    const draft = (await challenge.findings.list()).find(item => !item.security);
+    assert.equal(draft.status, 'draft');
+    assert.equal(draft.automatic, undefined);
+    assert.equal(filed.length, 0);
+    await challenge.call('mission_run', { id });
+    await waitFor('the second explore round', () => challenge.missions.autopilotStatus().rounds === 2);
     await waitFor('the fake issue to be recorded', async () => (await challenge.findings.list()).some(item => item.status === 'filed'));
     assert.equal(filed.length, 1);
     assert.match(filed[0].body, /<!-- msb-lab:[a-f0-9]{64} -->/);

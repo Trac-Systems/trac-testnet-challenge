@@ -321,6 +321,7 @@ export class Missions {
     const scenarioSignal = AbortSignal.any([signal, AbortSignal.timeout(seconds * 1000), cpuLimit.signal]);
     let fixture;
     let kit;
+    const runKey = randomUUID();
     const logs = [];
     const reports = new Set();
     try {
@@ -353,8 +354,14 @@ export class Missions {
             const finding = await this.findings.create({ title, evidence, security, repro: { mission: scenario.id, steps } },
               { customMission: scenario.id });
             reports.add(finding.fingerprint);
-            if (job.phase === 'explore') await this.findings.enqueueAutomatic(finding, job.autoIssueDailyLimit);
-            return { fingerprint: finding.fingerprint, status: finding.status };
+            // Explore files a public issue only when a second, separate run reports the same finding again, so a
+            // one-off or a mistake in the mission itself stays a local draft.
+            const runs = await this.findings.confirmRun(finding.fingerprint, runKey);
+            const confirmed = runs >= 2;
+            if (job.phase === 'explore' && confirmed) await this.findings.enqueueAutomatic(finding, job.autoIssueDailyLimit);
+            return { fingerprint: finding.fingerprint, status: finding.status, runs,
+              ...(job.phase === 'explore' && !security && !confirmed && {
+                note: 'Saved as a draft. It is filed automatically when another run of this mission reports it again.' }) };
           } });
         evidence = await runPlugin(this.data, scenario.plugin.source, { signal: scenarioSignal, dispatch: kit.dispatch });
       } else evidence = scenario.peers > target.peers

@@ -197,6 +197,18 @@ export class Findings {
     return { limit, used: usage?.day === day ? usage.reserved.length : 0 };
   }
 
+  /** Records that one mission run reported this finding; returns how many separate runs have reported it. */
+  confirmRun(fingerprint, run) {
+    return this.#exclusive(async () => {
+      const file = join(this.directory, fingerprint + '.json');
+      const finding = await readJson(file);
+      if (!finding) return 0;
+      const runs = [...new Set([...(finding.reportRuns ?? []), run])].slice(-10);
+      if (runs.length !== finding.reportRuns?.length) await writeJson(file, { ...finding, reportRuns: runs });
+      return runs.length;
+    });
+  }
+
   async enqueueAutomatic(finding, limit) {
     if (finding.security || finding.url) return finding;
     const store = async state => {
