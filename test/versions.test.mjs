@@ -6,7 +6,7 @@ import { challengeVersion, msbVersion } from '../src/versions.mjs';
 test('the Challenge version matches its lockfile and manifests', () => {
   const json = file => JSON.parse(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
   const version = challengeVersion();
-  assert.equal(version, '0.2.16');
+  assert.equal(version, '0.2.17');
   const lock = json('package-lock.json');
   assert.equal(lock.version, version);
   assert.equal(lock.packages[''].version, version);
