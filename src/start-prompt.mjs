@@ -10,7 +10,7 @@ Start or resume:
 2. If \`challenge_status\` shows setup steps (no node, no wallet, no test TNK), follow them. Ask the tester only when a step needs their approval, such as spending public testnet TNK or joining as a validator.
 3. Choose the time and focus. On the live testnet, call \`challenge_testnet_quote\` with \`action: "missions"\` and the same Autopilot options. If the maximum debit is above 0 TNK, show it with the fees and temporary TNK to the tester and wait for approval. A quote of 0 TNK needs no approval, so an unattended run can continue. Start \`challenge_autopilot\` with the quoted total as \`confirmTnk\` ("0" for a 0 TNK quote) and \`waitSeconds: 300\`. Set \`skipBuiltIns: true\` if the built-ins already ran today. Autopilot opens an Explore window. It files failures automatically only after a second run confirms them.
 
-Then repeat until the autopilot reports that its time or TNK budget is used up:
+Then repeat until the autopilot reports that its time or TNK budget is used up. Autopilot cannot open an Explore window with a 0 TNK total; if it ends at once for that reason, keep going with steps 4 to 9 anyway and run each mission yourself with \`challenge_mission_run\` after its own \`challenge_testnet_quote\`. A mission quoted at 0 TNK runs with \`confirmTnk: "0"\` and needs no approval.
 4. Choose an area from \`suggestedAreas\` (least covered first), or go deeper on your most interesting earlier result.
 5. Write one sentence: the expectation you are checking ("when X happens, the network should do Y").
 6. Save one mission for exactly that expectation with \`challenge_mission_write\` (read the format with \`challenge_mission_guide\` first if you have not yet). Give it a clear pass/fail check and a small budget. Keep it short.
