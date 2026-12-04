@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFile, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { MissionRefusal } from './mission-refusal.mjs';
 
 const maxMessage = 1024 * 1024;
 const maxActions = 100_000;
@@ -56,6 +57,7 @@ async function runChild(command, args, directory, signal, dispatch) {
   let action;
   let terminal;
   let error;
+  const refusals = new Set();
   let calls = 0;
   let sampling = false;
   function fail(cause) {
@@ -97,7 +99,11 @@ async function runChild(command, args, directory, signal, dispatch) {
       const { id } = request;
       action = Promise.resolve().then(() => dispatch(request.action, request.args)).then(
         value => messageLine({ id, value }),
-        cause => messageLine({ id, error: String(cause.message).slice(0, 2000), resultCode: cause.resultCode }),
+        cause => {
+          const message = String(cause.message).slice(0, 2000);
+          if (cause instanceof MissionRefusal) refusals.add(message);
+          return messageLine({ id, error: message, resultCode: cause.resultCode });
+        },
       ).then(line => {
         action = undefined;
         if (!signal.aborted && !error) child.stdin.write(line);
@@ -112,7 +118,10 @@ async function runChild(command, args, directory, signal, dispatch) {
     if (/heap out of memory|allocation failed|Array buffer allocation failed/i.test(stderr)) {
       throw new Error('The plugin reached its memory limit.');
     }
-    if (terminal?.type === 'error') throw new Error(terminal.message);
+    if (terminal?.type === 'error') {
+      // The mission did not handle a kit refusal of its own request: that is a mission error, not a network result.
+      throw refusals.has(terminal.message) ? new MissionRefusal(terminal.message) : new Error(terminal.message);
+    }
     if (code !== 0 || terminal?.type !== 'done') throw new Error('The mission process exited before returning a result.');
     return terminal.value;
   } catch (cause) {

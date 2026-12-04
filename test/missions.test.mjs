@@ -139,11 +139,13 @@ test('custom runs enforce TNK, write and peer limits and refuse public destinati
       const { tx } = await kit.sendPrepared(token);
       const write = await rejected(() => kit.transfer({ from: 1, to: address, amount: '0.1' }));
       const result = await kit.rpc.get('/v1/tx/' + tx);
+      const range = await kit.rpc.get('/v1/tx-hashes/0/1000');
       const restarted = await kit.restart(1);
       const afterRestart = await kit.rpc.get('/v1/tx/' + tx);
       await kit.network.down();
       return { tnk, write, peer, mainnet, testnet, network, disk, env,
-        rpcStatus: result.status, afterRestart: afterRestart.status, sameAddress: restarted.address === address };
+        rpcStatus: result.status, afterRestart: afterRestart.status, sameAddress: restarted.address === address,
+        rangeStatus: range.status, rangeHashes: Array.isArray(range.body?.hashes) && range.body.hashes.length > 0 };
     `, { tnk: '0.10', writes: 1, peers: 2, seconds: 45 },
     "import {createServer} from 'node:net'; import {readFile} from 'node:fs/promises';");
     await writeFile(join(data, 'sentinel'), 'outside the child work directory');
@@ -165,6 +167,17 @@ test('custom runs enforce TNK, write and peer limits and refuse public destinati
     assert.equal(result.evidence.rpcStatus, 200);
     assert.equal(result.evidence.afterRestart, 200);
     assert.equal(result.evidence.sameAddress, true);
+    assert.equal(result.evidence.rangeStatus, 200);
+    assert.equal(result.evidence.rangeHashes, true);
+
+    // A kit refusal the mission does not handle is the mission's own error, not a failed network check.
+    await challenge.call('mission_write', { id: 'unhandled-refusal', source: source('unhandled-refusal', `
+      await kit.network.up();
+      await kit.rpc.get('/v1/broadcast-transaction');
+    `, { seconds: 30, peers: 1 }) });
+    const refused = await run(challenge, 'unhandled-refusal');
+    assert.equal(refused.state, 'blocked', refused.message);
+    assert.match(refused.message, /^Mission error, not a network result: Choose a supported private RPC read route/);
     assert.equal((await readdir(data)).some(name => name.startsWith('private-')), false);
 
     const reader = new Challenge(data, 'testnet', { issueClient: offlineIssues, readOnly: true });

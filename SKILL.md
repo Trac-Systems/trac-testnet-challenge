@@ -75,7 +75,9 @@ export async function run(kit) {
 }
 ```
 
-The run fails when `run` returns `ok: false` or throws, and passes otherwise. Kit methods check their arguments before anything reaches the network. Report failures in MSB. For kit refusals such as unsupported RPC routes or an invalid lock ID, correct the mission arguments. In Explore, a `kit.report` is filed as a public issue only when another run of the same mission reports it again. Return a small object with the values you checked; it is saved as the result's evidence.
+The run fails when `run` returns `ok: false` or throws, and passes otherwise. Kit methods check their arguments before anything reaches the network. A kit refusal that the mission does not catch, such as an unsupported RPC route or an invalid lock ID, marks the run as blocked with a mission error instead of a failed check; correct the mission arguments. Report failures in MSB.
+
+`kit.rpc.get(path)` reads these routes: `/v1/health`, `/v1/replication`, `/v1/txv`, `/v1/fee`, `/v1/confirmed-length`, `/v1/unconfirmed-length`, `/v1/current-epoch`, `/v1/consensus-config`, `/v1/balance/<address>`, `/v1/account/<address>`, `/v1/tx/<hash>`, `/v1/tx/details/<hash>`, `/v1/htlc/<lock id>` and `/v1/tx-hashes/<start>/<end>` (signed lengths, end excluded, at most 1,000 apart). In Explore, a `kit.report` is filed as a public issue only when another run of the same mission reports it again. Return a small object with the values you checked; it is saved as the result's evidence.
 
 For a standalone public run, use `challenge mission quote '{"ids":["self-transfer-rpc"]}'`, then `challenge mission run self-transfer-rpc --confirm-tnk TOTAL` with the approved amount. Inspect results with `challenge mission show self-transfer-rpc`. Use `challenge_mission_delete` to remove a saved module. Results retain the source and hash used for the run.
 

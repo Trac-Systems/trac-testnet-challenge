@@ -6,9 +6,10 @@ import { PrivateNetwork } from './private-network.mjs';
 import { amountInUnits, assertPrivate } from './rails.mjs';
 import { htlc, prepareTransfer, sendPreparedTransfer } from './transactions.mjs';
 import { generateWallet } from './wallet.mjs';
+import { MissionRefusal } from './mission-refusal.mjs';
 
 // The daemon selects the RPC origin and accepts known read routes.
-const rpcRead = /^\/v1\/(?:health|replication|txv|fee|confirmed-length|unconfirmed-length|current-epoch|consensus-config|(?:balance|account)\/[a-z0-9]{1,128}|(?:tx|tx\/details|htlc)\/[a-f0-9]{64})$/;
+const rpcRead = /^\/v1\/(?:health|replication|txv|fee|confirmed-length|unconfirmed-length|current-epoch|consensus-config|(?:balance|account)\/[a-z0-9]{1,128}|tx-hashes\/\d{1,12}\/\d{1,12}|(?:tx|tx\/details|htlc)\/[a-f0-9]{64})$/;
 const isHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
 const asJson = value => JSON.parse(JSON.stringify(value, (_, item) => typeof item === 'bigint' ? item.toString() : item));
 
@@ -23,7 +24,7 @@ export function pluginKit(data, scenario, { signal, spend, report, logs, testnet
   const prepared = new Map();
 
   const requireNetwork = () => {
-    if (!network) throw new Error('Start the mission network with kit.network.up().');
+    if (!network) throw new MissionRefusal('Start the mission network with kit.network.up().');
     if (!testnet) assertPrivate(network.primary);
     return network;
   };
@@ -84,16 +85,16 @@ export function pluginKit(data, scenario, { signal, spend, report, logs, testnet
       units = (testnet ? testnet.node : node).handleGetFee() + amountInUnits(amount) + amountInUnits(appFee ?? '0', { allowZero: true });
       if (metadata !== undefined) {
         if (typeof metadata !== 'string' || !/^(?:[a-f0-9]{2}){1,1024}$/i.test(metadata)) {
-          throw new Error('Enter between 1 and 1,024 bytes of hexadecimal metadata.');
+          throw new MissionRefusal('Enter between 1 and 1,024 bytes of hexadecimal metadata.');
         }
         signedMetadata = Buffer.from(metadata, 'hex');
       }
       if (!Array.isArray(cosigners) || cosigners.length >= scenario.peers) {
-        throw new Error('Choose other funded peers as cosigners.');
+        throw new MissionRefusal('Choose other funded peers as cosigners.');
       }
       wallets = cosigners.map(index => testnet ? peer(index) : peer(index).wallet);
       if (wallets.includes(testnet ? node : node.wallet) || new Set(wallets).size !== wallets.length) {
-        throw new Error('Choose distinct cosigners other than the sender.');
+        throw new MissionRefusal('Choose distinct cosigners other than the sender.');
       }
     }
     await spend(units);
@@ -143,7 +144,7 @@ export function pluginKit(data, scenario, { signal, spend, report, logs, testnet
     rpcGet: async path => {
       const target = requireNetwork();
       if (typeof path !== 'string' || !rpcRead.test(path)) {
-        throw new Error('Choose a supported ' + (testnet ? 'testnet' : 'private') + ' RPC read route.');
+        throw new MissionRefusal('Choose a supported ' + (testnet ? 'testnet' : 'private') + ' RPC read route.');
       }
       if (testnet) return testnet.rpcGet(path, signal);
       const { rpc } = target;
@@ -153,7 +154,7 @@ export function pluginKit(data, scenario, { signal, spend, report, logs, testnet
     },
     transfer: async args => send(await prepare(args)),
     prepareTransfer: async args => {
-      if (prepared.size >= 16) throw new Error('Send a prepared transfer before preparing more.');
+      if (prepared.size >= 16) throw new MissionRefusal('Send a prepared transfer before preparing more.');
       const entry = await prepare(args);
       const token = randomUUID();
       prepared.set(token, entry);
@@ -161,7 +162,7 @@ export function pluginKit(data, scenario, { signal, spend, report, logs, testnet
     },
     sendPrepared: async token => {
       const entry = prepared.get(token);
-      if (!entry) throw new Error('Choose a transfer prepared by this mission.');
+      if (!entry) throw new MissionRefusal('Choose a transfer prepared by this mission.');
       prepared.delete(token);
       return send(entry);
     },
@@ -169,28 +170,28 @@ export function pluginKit(data, scenario, { signal, spend, report, logs, testnet
     htlcClaim: args => escrow('claim', args),
     htlcRefund: args => escrow('refund', args),
     getHtlc: (id, index) => {
-      if (!isHash(id)) throw new Error('Enter a 32-byte hexadecimal lock ID.');
+      if (!isHash(id)) throw new MissionRefusal('Enter a 32-byte hexadecimal lock ID.');
       const account = peer(index);
       return (testnet?.node ?? account).getHtlc(id);
     },
     restart: async (index = 1) => {
-      if (testnet) throw new Error('Restarting nodes runs on a private network only.');
+      if (testnet) throw new MissionRefusal('Restarting nodes runs on a private network only.');
       peer(index);
       prepared.clear();
       const node = await requireNetwork().restartPeer(index, { signal });
       return { address: node.wallet.address, ...await nodeStatus(node, 'private') };
     },
     deploySubnet: async ({ from, bootstrap = randomBytes(32).toString('hex'), channel = randomBytes(32).toString('hex') } = {}) => {
-      if (testnet) throw new Error('Changing subnet registration runs on a private network only.');
+      if (testnet) throw new MissionRefusal('Changing subnet registration runs on a private network only.');
       const node = peer(from);
-      if (!isHash(bootstrap) || !isHash(channel)) throw new Error('Enter a 32-byte hexadecimal bootstrap and channel.');
+      if (!isHash(bootstrap) || !isHash(channel)) throw new MissionRefusal('Enter a 32-byte hexadecimal bootstrap and channel.');
       await spend(node.handleGetFee());
       await node.deployBootstrap(bootstrap, channel);
       await network.sync('signed subnet registration', node => node.state.getRegisteredBootstrapEntry(bootstrap), { signal });
       return { bootstrap, channel };
     },
     subnet: async (bootstrap, index) => {
-      if (!isHash(bootstrap)) throw new Error('Enter a 32-byte hexadecimal bootstrap.');
+      if (!isHash(bootstrap)) throw new MissionRefusal('Enter a 32-byte hexadecimal bootstrap.');
       const account = peer(index);
       const entry = await (testnet?.node ?? account).state.getRegisteredBootstrapEntry(bootstrap);
       return entry === null ? null : asJson(entry);
@@ -198,7 +199,7 @@ export function pluginKit(data, scenario, { signal, spend, report, logs, testnet
     resultCodes: () => NetworkResultCode,
     report,
     log: message => {
-      if (typeof message !== 'string' || message.length > 1000) throw new Error('Log a message of up to 1,000 characters.');
+      if (typeof message !== 'string' || message.length > 1000) throw new MissionRefusal('Log a message of up to 1,000 characters.');
       if (logs.length < 50) logs.push(message);
     },
   }));
@@ -206,7 +207,7 @@ export function pluginKit(data, scenario, { signal, spend, report, logs, testnet
   return { close, dispatch(name, args) {
     signal.throwIfAborted();
     const action = actions.get(name);
-    if (!action) throw new Error('Unknown mission kit action.');
+    if (!action) throw new MissionRefusal('Unknown mission kit action.');
     return action(...args);
   } };
 }

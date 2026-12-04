@@ -3,6 +3,7 @@ import { EventEmitter, once } from 'node:events';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pluginKit } from './mission-kit.mjs';
+import { MissionRefusal } from './mission-refusal.mjs';
 import { readPluginMeta } from './plugin-meta.mjs';
 import { runPlugin } from './plugin-process.mjs';
 import { Plugins } from './plugins.mjs';
@@ -540,9 +541,11 @@ export class Missions {
         evidence.findingFingerprint = fingerprint;
       }
     } catch (error) {
-      state = (scenarioSignal.aborted && !cpuLimit.signal.aborted) || error instanceof TestnetMissionBlocked ? 'blocked' : 'fail';
+      state = (scenarioSignal.aborted && !cpuLimit.signal.aborted) || error instanceof TestnetMissionBlocked ||
+        error instanceof MissionRefusal ? 'blocked' : 'fail';
       message = cpuLimit.signal.aborted ? 'The mission reached its CPU budget.'
-        : scenarioSignal.aborted ? 'The mission stopped or reached its time budget.' : error.message;
+        : scenarioSignal.aborted ? 'The mission stopped or reached its time budget.'
+        : error instanceof MissionRefusal ? 'Mission error, not a network result: ' + error.message : error.message;
     } finally {
       clearInterval(timer);
       try {
