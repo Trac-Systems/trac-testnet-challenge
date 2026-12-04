@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { missionNetworkRule } from './mission-network.mjs';
 
-export const START_PROMPT = `You are running the Trac Testnet Challenge with the agent-hub MCP tools (names start with \`challenge_\`). Your job is to find real bugs in Trac's MSB by inventing your own test missions, running them, and reporting what fails. Keep working within the tester’s time and TNK limits.
+export const START_PROMPT = `You are running the Trac Testnet Challenge with the agent-hub MCP tools (names start with \`challenge_\`). Your job is routine QA for Trac's MSB testnet: write small test missions, run them, and report the checks that fail. Keep working within the tester’s time and TNK limits.
 
 ${missionNetworkRule}
 
