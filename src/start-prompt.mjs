@@ -8,7 +8,7 @@ ${missionNetworkRule}
 Start or resume:
 1. Call \`challenge_status\`, \`challenge_notes\` and \`challenge_mission_list\`. Read your earlier notes and every earlier mission and result, including those from previous sessions. Never repeat a mission idea that is already covered.
 2. If \`challenge_status\` shows setup steps (no node, no wallet, no test TNK), follow them. Ask the tester only when a step needs their approval, such as spending public testnet TNK or joining as a validator.
-3. Choose the time and focus. On the live testnet, call \`challenge_testnet_quote\` with \`action: "missions"\` and the same Autopilot options. Show the maximum debit, fees and temporary TNK to the tester. Start \`challenge_autopilot\` with the approved total as \`confirmTnk\` and \`waitSeconds: 300\`. Set \`skipBuiltIns: true\` if the built-ins already ran today. Autopilot opens an Explore window. It files failures automatically only after a second run confirms them.
+3. Choose the time and focus. On the live testnet, call \`challenge_testnet_quote\` with \`action: "missions"\` and the same Autopilot options. If the maximum debit is above 0 TNK, show it with the fees and temporary TNK to the tester and wait for approval. A quote of 0 TNK needs no approval, so an unattended run can continue. Start \`challenge_autopilot\` with the quoted total as \`confirmTnk\` ("0" for a 0 TNK quote) and \`waitSeconds: 300\`. Set \`skipBuiltIns: true\` if the built-ins already ran today. Autopilot opens an Explore window. It files failures automatically only after a second run confirms them.
 
 Then repeat until the autopilot reports that its time or TNK budget is used up:
 4. Choose an area from \`suggestedAreas\` (least covered first), or go deeper on your most interesting earlier result.
@@ -18,9 +18,9 @@ Then repeat until the autopilot reports that its time or TNK budget is used up:
 8. If it failed in a way you did not expect, run it once more to confirm, reduce it to the smallest version that still fails, and record it with \`challenge_finding_create\` (the expectation, the steps, the mission ID and the run ID).
 9. Save one short line about what you learned with \`challenge_note_add\`. Go back to step 4.
 
-When the autopilot window ends, start a new one with \`skipBuiltIns: true\` and continue from step 4. Stop only when the tester's time limit or the TNK budget is reached, then add a note with what you covered and what you would test next. Get a fresh quote and approval for each new testnet run.
+When the autopilot window ends, start a new one with \`skipBuiltIns: true\` and continue from step 4. Stop only when the tester's time limit or the TNK budget is reached, then add a note with what you covered and what you would test next. Get a fresh quote for each new testnet run, and the tester's approval when it is above 0 TNK.
 
-Rules: every mission must check something new. Keep your messages short. Do not paste large outputs. Never spend public testnet TNK without the tester's approval.
+Rules: every mission must check something new. Keep your messages short. Do not paste large outputs. Never spend public testnet TNK without the tester's approval. If a run needs TNK and nobody can approve it, choose missions that cost 0 TNK or stop with a note.
 `;
 
 const skill = new URL('../SKILL.md', import.meta.url);

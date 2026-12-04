@@ -99,6 +99,8 @@ test('MCP returns the same start instructions as a prompt and a read tool', asyn
   // Codex refuses the whole session ("flagged for possible cybersecurity risk") when the opening asks it to find bugs
   // in a named network; keep the start prompt worded as routine QA.
   assert.doesNotMatch(START_PROMPT, /find (?:real )?bugs|vulnerabilit|exploit|attack/i);
+  // Unattended agent loops cannot answer an approval question; only a TNK-spending run waits for one.
+  assert.match(START_PROMPT, /A quote of 0 TNK needs no approval/);
   assert.ok(guide.includes(missionNetworkRule));
   for (const name of ['start_prompt', 'mission_guide', 'mission_write', 'mission_run', 'autopilot', 'network_up', 'performance_run']) {
     assert.ok(tools.find(tool => tool.name === 'challenge_' + name).description.includes(missionNetworkRule), name);
