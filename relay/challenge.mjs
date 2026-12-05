@@ -53,6 +53,17 @@ function canonical(value) {
   return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
 }
 
+// The relay's own key for a finding: the report it files (title, mission, steps, evidence). Visibility is left out on
+// purpose: identical content filed public and private is one finding, refused with 409. Clients send a
+// fingerprint too, but it is never trusted: a title-only fingerprint let anyone pre-file an empty report and take the
+// credit for a real one with the same title. Keep identical to src/finding-key.mjs (a test checks both).
+export function findingKey({ title, repro, evidence }) {
+  return createHash('sha256').update(JSON.stringify(['challenge-finding/v2', title.trim().toLowerCase().replace(/\s+/g, ' '),
+    repro.mission.trim(), repro.steps.trim(), evidence.trim()])).digest('hex');
+}
+
+const relayReporter = /^Reported by (testtrac1[a-z0-9]{58}) at /m;
+
 function hasOnly(value, fields) {
   return value && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).every(key => fields.includes(key));
@@ -222,7 +233,7 @@ function findingDescription(body, at) {
     '## Reproduction', reportText('Mission: ' + body.repro.mission + '\n' + body.repro.steps),
     '## Evidence', reportText(body.evidence),
     reporter(body, at),
-    '<!-- msb-lab:' + body.fingerprint + ' -->',
+    '<!-- msb-lab:' + body.key + ' -->',
   ].join('\n\n');
 }
 
@@ -284,12 +295,24 @@ export function createChallengeStore(db, now) {
     async function matchingIssue(repo, query, marker, signal) {
       const q = new URLSearchParams({ q: 'repo:' + repo + ' is:issue ' + query });
       const result = await github('/search/issues?' + q, signal);
-      return result.items.find(item => typeof item.body === 'string' && item.body.split(/\r?\n/).includes(marker))?.html_url;
+      return result.items.find(item => typeof item.body === 'string' && item.body.split(/\r?\n/).includes(marker));
+    }
+
+    // Who filed an issue the relay has no record of (the GitHub CLI path), for the ledger. A relay-filed body names a
+    // wallet the relay checked. A GitHub CLI body only claims one, so the ledger names the GitHub account that opened
+    // it, unless the claimed wallet is the one submitting now (the same reporter, e.g. a CLI fallback then the relay).
+    function earlierFiling(item, submitter) {
+      const bot = item.user?.type === 'Bot' && /^trac-testnet-challenge(\[bot\])?$/.test(item.user?.login ?? '');
+      const wallet = item.body.match(relayReporter)?.[1];
+      const login = typeof item.user?.login === 'string' && /^[A-Za-z0-9-]{1,39}(\[bot\])?$/.test(item.user.login) ? item.user.login : 'unknown';
+      const at = Date.parse(item.created_at);
+      const address = wallet && (bot || wallet === submitter) ? wallet : 'github:' + login;
+      return { address, at: Number.isFinite(at) ? new Date(at).toISOString() : null };
     }
 
     async function whitelist(body, at, signal) {
       const marker = '<!-- challenge-whitelist:' + body.address + ' -->';
-      const existing = await matchingIssue(whitelistRepo, 'is:open ' + body.address + ' in:body', marker, signal);
+      const existing = (await matchingIssue(whitelistRepo, 'is:open ' + body.address + ' in:body', marker, signal))?.html_url;
       if (existing) return checkedUrl(existing, whitelistRepo);
       const result = await github('/repos/' + whitelistRepo + '/issues', signal, {
         title: 'Validator whitelist request: ' + body.address,
@@ -300,28 +323,32 @@ export function createChallengeStore(db, now) {
       return checkedUrl(result.html_url, whitelistRepo);
     }
 
+    // Returns { url } or, when an issue with this key was already filed outside the relay, { url, earlier }.
     async function finding(body, at, existing, signal) {
       const repoPath = '/repos/' + findingRepo;
-      if (existing && body.security) return existing;
+      if (existing && body.security) return { url: existing };
       if (body.security) {
         const result = await github(repoPath + '/security-advisories', signal, {
           summary: body.title, description: findingDescription(body, at),
           vulnerabilities: [{ package: { ecosystem: 'npm', name: 'trac-msb' }, vulnerable_version_range: null }],
         });
-        return checkedUrl(result.html_url, findingRepo, true);
+        return { url: checkedUrl(result.html_url, findingRepo, true) };
       }
 
-      const marker = '<!-- msb-lab:' + body.fingerprint + ' -->';
-      const url = existing ?? await matchingIssue(findingRepo, body.fingerprint + ' in:body', marker, signal);
+      const marker = '<!-- msb-lab:' + body.key + ' -->';
+      const found = existing ? undefined : await matchingIssue(findingRepo, body.key + ' in:body', marker, signal);
+      const url = existing ?? found?.html_url;
       if (url) {
         const number = issueNumber(url, findingRepo);
         if (!number) throw new Error('GitHub returned an invalid issue URL.');
-        const credit = existing ? 'Also reported by ' + body.address + ' at ' + at : reporter(body, at);
+        // An issue the relay finds but has no record of was filed earlier (GitHub CLI path): that filing is first.
+        const earlier = found && earlierFiling(found, body.address);
+        const credit = earlier?.address === body.address ? reporter(body, at) : 'Also reported by ' + body.address + ' at ' + at;
         await github(repoPath + '/issues/' + number + '/comments', signal, { body: credit });
-        return url;
+        return { url, ...(earlier && { earlier }) };
       }
       const result = await github(repoPath + '/issues', signal, { title: body.title, body: findingDescription(body, at) });
-      return checkedUrl(result.html_url, findingRepo);
+      return { url: checkedUrl(result.html_url, findingRepo) };
     }
 
     return async function handleChallenge(req, send, kind, allowSource) {
@@ -363,7 +390,7 @@ export function createChallengeStore(db, now) {
         return send(429, 'Daily submission limit reached.');
       }
 
-      const key = kind === 'whitelist' ? address : body.fingerprint;
+      const key = kind === 'whitelist' ? address : findingKey(body);
       const at = new Date(time).toISOString();
       return exclusively(kind, key, async () => {
         const existing = first.get(kind, key)?.url;
@@ -371,20 +398,26 @@ export function createChallengeStore(db, now) {
         if (existing && kind === 'finding' && body.security === isPublicIssue) {
           return send(409, { error: 'This finding was submitted with a different visibility.' });
         }
-        const duplicate = prior.get(kind, key, address);
+        // A repeat from the same wallet gets its recorded answer, also for a row saved under the client fingerprint
+        // before the relay keyed findings itself.
+        const duplicate = prior.get(kind, key, address) ?? (kind === 'finding' ? prior.get(kind, body.fingerprint, address) : undefined);
         if (duplicate) {
           return send(200, kind === 'whitelist' ? { url: duplicate.url } : { url: duplicate.url, first: Boolean(duplicate.first) });
         }
 
         const signal = AbortSignal.timeout(15_000);
-        let url;
+        let url, earlier;
         try {
-          url = kind === 'whitelist' ? await whitelist(body, at, signal) : await finding(body, at, existing, signal);
+          if (kind === 'whitelist') url = await whitelist(body, at, signal);
+          else ({ url, earlier } = await finding({ ...body, key }, at, existing, signal));
         } catch {
           return send(502, { error: 'GitHub could not accept the submission.' });
         }
-        save.run(kind, key, address, contact || null, at, url, Number(!existing));
-        return send(200, kind === 'whitelist' ? { url } : { url, first: !existing });
+        // Record an earlier filing found on GitHub as the first one, unless it is this wallet's own.
+        const isFirst = !existing && (!earlier || earlier.address === address);
+        if (earlier && !isFirst) save.run(kind, key, earlier.address, null, earlier.at ?? at, url, 1);
+        save.run(kind, key, address, contact || null, at, url, Number(isFirst));
+        return send(200, kind === 'whitelist' ? { url } : { url, first: isFirst });
       });
     };
   };

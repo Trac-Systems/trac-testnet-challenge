@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { privateDir, readJson, writeJson } from './storage.mjs';
 import { scenarios } from './scenarios.mjs';
 import { msbVersion } from './versions.mjs';
+import { filingKey } from './finding-key.mjs';
 
 const repo = 'Trac-Systems/main_settlement_bus';
 const root = 'https://github.com/' + repo;
@@ -42,7 +43,7 @@ function description(finding, { address, contact } = {}) {
     'MSB ' + msbVersion() + (finding.network === 'testnet' ? ', public testnet' : ', private Challenge network'),
     '## Reproduction', 'Mission: ' + finding.repro.mission, finding.repro.steps,
     '## Evidence', finding.evidence, ...(finding.txIds?.length ? ['Testnet transactions: ' + finding.txIds.join(', ')] : []), ...(address ? [reporterLine(address, contact)] : []),
-    '<!-- msb-lab:' + finding.fingerprint + ' -->',
+    '<!-- msb-lab:' + filingKey(finding) + ' -->',
   ].join('\n\n');
 }
 
@@ -131,8 +132,10 @@ export class Findings {
         typeof security !== 'boolean') {
       throw new Error('Choose a Challenge mission as the reproduction and classify the finding.');
     }
-    const fingerprint = createHash('sha256')
-      .update(JSON.stringify([title.toLowerCase().replace(/\s+/g, ' '), mission, security, ...(network === 'testnet' ? [network] : [])])).digest('hex');
+    // The local ID covers the whole report: two different bugs with similar titles stay two findings. Only an
+    // identical report (same title, mission, steps, evidence and visibility) is the same finding.
+    const fingerprint = createHash('sha256').update(JSON.stringify(['challenge-local/v2', title.toLowerCase().replace(/\s+/g, ' '),
+      mission, steps, evidence, security, ...(network === 'testnet' ? [network] : [])])).digest('hex');
     await privateDir(this.directory);
     const file = join(this.directory, fingerprint + '.json');
     const existing = await readJson(file);
@@ -179,7 +182,7 @@ export class Findings {
     if (!result) {
       if (finding.security) return { ...finding, message: 'Private draft saved. The Challenge relay could not file it.' };
       try {
-        const duplicate = await this.issueClient.find(fingerprint, { state: 'open' });
+        const duplicate = await this.issueClient.find(filingKey(finding), { state: 'open' });
         result = await this.#issueFinding(finding, context, duplicate);
       } catch {
         return { ...finding, message: 'Draft saved. The relay and GitHub CLI could not file it.' };
@@ -266,7 +269,7 @@ export class Findings {
         const available = await Promise.resolve().then(() => this.issueClient.available()).catch(() => false);
         if (!available) return draft('unavailable', 'Draft saved. GitHub CLI is missing or signed out.');
         const options = { state: 'all', timeout: 5000 };
-        const duplicate = await this.issueClient.find(finding.fingerprint, options);
+        const duplicate = await this.issueClient.find(filingKey(finding), options);
         if (!duplicate && !releaseReservation) {
           const blocked = await reserve();
           if (blocked) return draft(...blocked);

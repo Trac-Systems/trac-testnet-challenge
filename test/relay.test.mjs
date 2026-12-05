@@ -4,6 +4,8 @@ import { Challenge } from '../src/challenge.mjs';
 import { Findings } from '../src/findings.mjs';
 import { waitFor } from '../src/rails.mjs';
 import { createRelay, RELAY } from '../src/relay.mjs';
+import { filingKey, findingKey } from '../src/finding-key.mjs';
+import { findingKey as relayFindingKey } from '../relay/challenge.mjs';
 import { readJson } from '../src/storage.mjs';
 import { challengeVersion } from '../src/versions.mjs';
 import { WalletStore } from '../src/wallet.mjs';
@@ -128,7 +130,7 @@ test('findings submit with wallet address and optional contact and record the re
   assert.equal(sent.length, 1);
   assert.equal(sent[0].route, 'finding');
   assert.equal(sent[0].body.contact, contact);
-  assert.equal(sent[0].body.fingerprint, fingerprint);
+  assert.equal(sent[0].body.fingerprint, filingKey(await challenge.findings.show(fingerprint)));
   assert.deepEqual(sent[0].body.repro, draft.repro);
   assert.equal((await readJson(challenge.missions.settingsFile)).contact, contact);
 });
@@ -193,5 +195,19 @@ test('automatic finding relay uses the persisted cap and leaves security finding
   assert.equal((await file(reopened, later)).automatic.state, 'limited');
   const security = await reopened.create({ ...draft, security: true });
   assert.deepEqual(await file(reopened, security), security);
-  assert.deepEqual(events, [duplicate.fingerprint, fresh.fingerprint]);
+  assert.deepEqual(events, [filingKey(duplicate), filingKey(fresh)]);
+});
+
+test('the app and the relay compute the same finding key over what is filed', () => {
+  const cases = [
+    { title: 'Functional test failed', repro: { mission: 'epochs', steps: 'Run the epoch check.' }, evidence: 'Observed a mismatch.' },
+    { title: '  HTLC   Refund  Bug ', repro: { mission: 'htlc-refund', steps: ' line one\nline two ' }, evidence: 'n/a', security: true },
+    { title: 'Ünïcode tïtle', repro: { mission: 'custom', steps: 'x'.repeat(8000) }, evidence: 'y'.repeat(12000) },
+  ];
+  for (const item of cases) assert.equal(findingKey(item), relayFindingKey(item));
+  assert.notEqual(findingKey(cases[0]), findingKey({ ...cases[0], evidence: 'Other evidence.' }));
+  assert.equal(findingKey(cases[0]), findingKey({ ...cases[0], title: ' functional  TEST failed ' }));
+  // A testnet finding is keyed over the evidence as filed, with its network line.
+  const testnet = { ...cases[0], network: 'testnet', txIds: ['a'.repeat(64)] };
+  assert.equal(filingKey(testnet), relayFindingKey({ ...cases[0], evidence: 'Network: public testnet\nTransactions: ' + 'a'.repeat(64) + '\n\nObserved a mismatch.' }));
 });

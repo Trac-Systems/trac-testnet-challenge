@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createRelay, createRelayServer } from './server.mjs';
+import { findingKey } from './challenge.mjs';
 
 const whitelistRepo = 'Trac-Systems/trac-testnet-challenge';
 const findingRepo = 'Trac-Systems/main_settlement_bus';
@@ -146,7 +147,7 @@ test('public findings credit the first wallet and only comment once per later wa
   const firstContact = 'first@example.test', laterContact = 'later@example.test';
   const first = await f.submit('finding', alice, { ...report, contact: firstContact });
   assert.deepEqual(await first.json(), { url: issue, first: true });
-  assert.ok(f.calls[1].body.body.includes('<!-- msb-lab:' + report.fingerprint + ' -->'));
+  assert.ok(f.calls[1].body.body.includes('<!-- msb-lab:' + findingKey(report) + ' -->'));
   for (const value of ['Reported by ' + alice.address, firstContact, report.evidence, report.repro.steps]) {
     assert.ok(f.calls[1].body.body.includes(value));
   }
@@ -170,7 +171,7 @@ test('public findings credit the first wallet and only comment once per later wa
   const winners = await f.winners(adminToken);
   assert.equal(winners.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await winners.json(), { findings: [{
-    key: report.fingerprint,
+    key: findingKey(report),
     first: { address: alice.address, contact: firstContact, at: '2026-12-01T10:00:00.000Z', url: issue },
     later: [{ address: bob.address, contact: laterContact, at: '2026-12-01T10:00:01.000Z' }],
   }] });
@@ -299,4 +300,59 @@ test('relay accepts findings as long as the Challenge app allows (8,000 steps, 1
   assert.equal((await accepted.json()).url, advisory);
   const tooLong = await f.submit('finding', bob, { ...long, fingerprint: 'd'.repeat(64), evidence: 'E'.repeat(16_385) });
   assert.equal(tooLong.status, 400);
+});
+
+test('the relay keys findings by their content: a guessed title cannot take the credit for a real report', async t => {
+  const f = fixture(t, { fetcher(path) {
+    if (path === '/search/issues') return Response.json({ items: [] });
+    return Response.json({ html_url: 'https://github.com/' + findingRepo + '/issues/' + (f.calls.filter(c => c.path === '/repos/' + findingRepo + '/issues').length + 30) });
+  } });
+  // A content-free report filed first under the same title and mission, with the "real" fingerprint copied.
+  const junk = { ...report, repro: { ...report.repro, steps: 'see title' }, evidence: 'n/a' };
+  assert.deepEqual(await (await f.submit('finding', alice, junk)).json(), { url: 'https://github.com/' + findingRepo + '/issues/31', first: true });
+  f.advance(1000);
+  const real = await (await f.submit('finding', bob, { ...report, evidence: 'CANARY-real-evidence' })).json();
+  assert.deepEqual(real, { url: 'https://github.com/' + findingRepo + '/issues/32', first: true });
+  const filed = f.calls.filter(call => call.path === '/repos/' + findingRepo + '/issues');
+  assert.equal(filed.length, 2);
+  assert.ok(filed[1].body.body.includes('CANARY-real-evidence'), 'the real report reaches GitHub');
+  // A client fingerprint is never trusted: an identical report with a different fingerprint is still the same finding.
+  f.advance(1000);
+  const copy = await (await f.submit('finding', alice, { ...report, evidence: 'CANARY-real-evidence', fingerprint: 'b'.repeat(64) })).json();
+  assert.deepEqual(copy, { url: 'https://github.com/' + findingRepo + '/issues/32', first: false });
+});
+
+test('an issue filed earlier through GitHub CLI is first in the ledger, not the later relay submission', async t => {
+  const key = findingKey(report);
+  const cliIssue = 'https://github.com/' + findingRepo + '/issues/7001';
+  const item = (login, claimed) => ({ html_url: cliIssue, created_at: '2026-12-01T09:00:00Z', user: { login, type: 'User' },
+    body: 'Reproduction\n\nReported by ' + claimed + ' at 2026-12-01T09:00:00.000Z\n\n<!-- msb-lab:' + key + ' -->' });
+  let found = item('carol-gh', 'testtrac1' + 'q'.repeat(58));
+  const f = fixture(t, { fetcher(path) {
+    if (path === '/search/issues') return Response.json({ items: [found] });
+    return Response.json({});
+  } });
+  assert.deepEqual(await (await f.submit('finding', bob, report)).json(), { url: cliIssue, first: false });
+  assert.deepEqual(f.calls.at(-1).body, { body: 'Also reported by ' + bob.address + ' at 2026-12-01T10:00:00.000Z' });
+  assert.deepEqual((await (await f.winners(adminToken)).json()).findings, [{
+    key, first: { address: 'github:carol-gh', contact: null, at: '2026-12-01T09:00:00.000Z', url: cliIssue },
+    later: [{ address: bob.address, contact: null, at: '2026-12-01T10:00:00.000Z' }],
+  }]);
+  // Later relay reporters see the recorded first filing and are not first either.
+  f.advance(1000);
+  assert.deepEqual(await (await f.submit('finding', alice, report)).json(), { url: cliIssue, first: false });
+});
+
+test('the same reporter filing through GitHub CLI and then the relay keeps the first credit', async t => {
+  const key = findingKey(report);
+  const cliIssue = 'https://github.com/' + findingRepo + '/issues/7002';
+  const f = fixture(t, { fetcher(path) {
+    if (path === '/search/issues') return Response.json({ items: [{ html_url: cliIssue, created_at: '2026-12-01T09:59:00Z',
+      user: { login: 'alice-gh', type: 'User' }, body: 'Reported by ' + alice.address + ' at 2026-12-01T09:59:00.000Z\n\n<!-- msb-lab:' + key + ' -->' }] });
+    return Response.json({});
+  } });
+  assert.deepEqual(await (await f.submit('finding', alice, report)).json(), { url: cliIssue, first: true });
+  const { findings } = await (await f.winners(adminToken)).json();
+  assert.equal(findings[0].first.address, alice.address);
+  assert.deepEqual(findings[0].later, []);
 });

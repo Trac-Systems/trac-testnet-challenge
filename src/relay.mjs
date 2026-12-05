@@ -1,4 +1,5 @@
 import { challengeVersion } from './versions.mjs';
+import { filedEvidence, findingKey } from './finding-key.mjs';
 
 export const RELAY = 'https://openmayhem.ai/agenthub/v1';
 
@@ -31,12 +32,13 @@ export function createRelay({ loadWallet, fetch = globalThis.fetch, now = Date.n
 
   return {
     whitelist: address => submit('whitelist', address, {}),
-    finding(address, { fingerprint, title, repro, evidence, security, network, txIds }, contact) {
-      if (network === 'testnet') {
-        const networkEvidence = ['Network: public testnet', ...(txIds?.length ? ['Transactions: ' + txIds.join(', ')] : [])].join('\n');
-        evidence = networkEvidence + '\n\n' + evidence.slice(0, Math.max(0, 12_000 - networkEvidence.length - 2));
-      }
-      return submit('finding', address, { fingerprint, title, repro, evidence, security, ...(contact && { contact }) });
+    finding(address, finding, contact) {
+      const { title, repro, security } = finding;
+      const evidence = filedEvidence(finding);
+      // The relay computes this key itself from what it receives; sending it keeps older relays working.
+      const fingerprint = findingKey({ title, repro, evidence });
+      return submit('finding', address, { fingerprint, title, repro: { mission: repro.mission, steps: repro.steps }, evidence, security,
+        ...(contact && { contact }) });
     },
   };
 }

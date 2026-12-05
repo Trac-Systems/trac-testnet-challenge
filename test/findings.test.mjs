@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { filingKey } from '../src/finding-key.mjs';
 import { Findings } from '../src/findings.mjs';
 import { waitFor } from '../src/rails.mjs';
 import { scratchDirectory } from './helpers.mjs';
@@ -30,7 +31,7 @@ test('issue drafts require a repro and owner confirmation, dedupe, and record su
   assert.equal(submitted.url, repoUrl + '/issues/12');
   assert.equal(commands.length, 2);
   assert.equal(commands[1].args.at(-1), '-');
-  assert.ok(commands[1].input.includes('<!-- msb-lab:' + finding.fingerprint + ' -->'));
+  assert.ok(commands[1].input.includes('<!-- msb-lab:' + filingKey(finding) + ' -->'));
   await findings.submit({ fingerprint: finding.fingerprint, confirmed: true }, 'issue');
   assert.equal(commands.length, 2);
   assert.equal((await findings.list())[0].status, 'filed');
@@ -96,7 +97,7 @@ test('automatic issues reuse matches, persist the three-per-day cap, and leave p
     });
   };
   const duplicate = await findings.create(draft);
-  duplicateFingerprint = duplicate.fingerprint;
+  duplicateFingerprint = filingKey(duplicate);
   const linked = await auto(duplicate);
   assert.equal(linked.automatic.state, 'duplicate');
   assert.equal(linked.url, repoUrl + '/issues/13');
@@ -105,7 +106,7 @@ test('automatic issues reuse matches, persist the three-per-day cap, and leave p
     const finding = await findings.create({ ...draft, title: draft.title + ' ' + index });
     const submitted = await auto(finding);
     assert.equal(submitted.status, 'filed');
-    assert.match(events.at(-1)[2], new RegExp('msb-lab:' + finding.fingerprint));
+    assert.match(events.at(-1)[2], new RegExp('msb-lab:' + filingKey(finding)));
   }
   await findings.close();
   findings = new Findings(data, gh, issueClient);
@@ -159,4 +160,17 @@ test('an automatic relay filing that failed is retried through the relay instead
   assert.equal(filed.address, address);
   assert.deepEqual(await findings.autoStatus(3), { limit: 3, used: 1 });
   await findings.close();
+});
+
+test('two different reports with the same title stay two findings; only an identical report is the same one', async t => {
+  const data = await scratchDirectory(t);
+  const findings = new Findings(data, async () => assert.fail('no GitHub CLI calls'));
+  const one = await findings.create({ title: '  HTLC   Refund  Bug ', repro: { mission: 'epochs', steps: 'STEP-SET-ONE' }, evidence: 'EVIDENCE-ONE' });
+  const two = await findings.create({ title: 'htlc refund bug', repro: { mission: 'epochs', steps: 'STEP-SET-TWO' }, evidence: 'EVIDENCE-TWO' });
+  assert.notEqual(two.fingerprint, one.fingerprint);
+  assert.equal(two.evidence, 'EVIDENCE-TWO');
+  assert.equal((await findings.list()).length, 2);
+  const again = await findings.create({ title: 'HTLC refund bug', repro: { mission: 'epochs', steps: 'STEP-SET-ONE' }, evidence: 'EVIDENCE-ONE' });
+  assert.equal(again.fingerprint, one.fingerprint);
+  assert.notEqual(filingKey(one), filingKey(two));
 });

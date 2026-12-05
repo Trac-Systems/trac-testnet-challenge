@@ -103,7 +103,11 @@ continues across rounds. Status and the Missions tab show completed rounds, cove
 Persistent mission settings control Explore, the maximum TNK per custom run, and the automatic issue limit.
 
 Public reports with reproduction steps from Explore automatically queue for filing through the tester's GitHub CLI
-login. The Challenge searches open and closed issues for the fingerprint marker in the body. Existing matches are linked.
+login. The Challenge searches open and closed issues for the finding key marker in the body. Existing matches are linked.
+The finding key is a hash of the whole report as filed (title, mission, steps, evidence), so different reports never
+share one. The relay computes the key itself from what it receives and never trusts a client fingerprint. First credit
+goes to the earliest filing: when the relay finds an issue with the key that it has no record of (filed through GitHub
+CLI), that filing is recorded first and the relay submission is credited as a later report.
 By default a Challenge data directory can create three new issues per UTC day. The Challenge persists reservations before issue
 creation so an interrupted request still counts. Missing authentication, a reached limit, or a filing error leaves
 the finding as a draft with its status. Manual filings and private reports retain their confirmation flow.
