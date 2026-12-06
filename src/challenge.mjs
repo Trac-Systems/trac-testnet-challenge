@@ -683,6 +683,7 @@ export class Challenge {
         return wait === undefined || status.blocked ? status : this.missions.waitForAutopilot(job, wait);
       }
       case 'mission_stop': return this.missions.stop();
+      case 'mission_abandon': return this.#exclusive(() => this.testnetMissions.abandon(args));
       case 'findings': return { items: await this.findings.list() };
       case 'finding_create': return this.#exclusive(() => {
         const result = this.missions.results.find(item => item.mission === args.repro?.mission &&

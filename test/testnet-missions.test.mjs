@@ -568,3 +568,49 @@ test('an escrow waiting for its refund epoch does not end a run; anything else p
   assert.equal(continueAfterCleanup(session({ locks: [] }), false), false);
   assert.equal(continueAfterCleanup(session(null), false), false);
 });
+
+test('abandoning a run waiting for a refund epoch frees the queue without touching the escrow', async () => {
+  // Mirrors the reported deadlock: a PENDING lock whose refundEpoch is an hour away keeps
+  // `clean()` returning false and `begin()` refusing every later mission.
+  const lockId = 'b'.repeat(64);
+  const saves = [];
+  const writes = {
+    mission: { id: 'run-1', locks: [lockId], helpers: ['helper-a'], leave: false },
+    busy: false,
+    async saveMission(mission) { saves.push(mission); this.mission = mission; },
+  };
+  const { TestnetMissions } = await import('../src/testnet-missions.mjs');
+  const session = Object.create(TestnetMissions.prototype);
+  session.writes = writes;
+  session.wallets = ['leftover-wallet'];
+
+  const result = await session.abandon({ reason: 'refund epoch is an hour away' });
+
+  assert.equal(result.abandoned, true);
+  assert.equal(result.id, 'run-1');
+  assert.deepEqual(result.locks, [lockId]);
+  assert.equal(writes.mission, null, 'the run is dropped so begin() stops refusing new missions');
+  assert.equal(saves.at(-1), null);
+  assert.deepEqual(session.wallets, [], 'temporary wallets are dropped with the run');
+});
+
+test('abandoning is refused while a write is in flight or a confirmation is pending', async () => {
+  const { TestnetMissions } = await import('../src/testnet-missions.mjs');
+
+  const pending = Object.create(TestnetMissions.prototype);
+  pending.writes = { mission: { id: 'run-2', locks: ['c'.repeat(64)], pending: { tx: 'd'.repeat(64) } }, busy: false,
+    async saveMission() { throw new Error('must not save'); } };
+  await assert.rejects(() => pending.abandon(), /Wait for the signed confirmation/);
+
+  const busy = Object.create(TestnetMissions.prototype);
+  busy.writes = { mission: { id: 'run-3', locks: [] }, busy: true,
+    async saveMission() { throw new Error('must not save'); } };
+  await assert.rejects(() => busy.abandon(), /Wait for the current write/);
+});
+
+test('abandoning with no run is a no-op', async () => {
+  const { TestnetMissions } = await import('../src/testnet-missions.mjs');
+  const session = Object.create(TestnetMissions.prototype);
+  session.writes = { mission: null, busy: false, async saveMission() { throw new Error('must not save'); } };
+  assert.deepEqual(await session.abandon(), { abandoned: false });
+});
