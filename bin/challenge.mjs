@@ -19,7 +19,7 @@ const usage = `Trac Testnet Challenge
   challenge network up [PEER_COUNT] | down | status
   challenge validator status | request-whitelist | check-whitelist | join [PEER] | leave [PEER]
   challenge mission quote [JSON_OPTIONS]
-  challenge mission list | run ID [JSON_OPTIONS] [--long] | stop | autopilot [JSON_OPTIONS] [--long]
+  challenge mission list | run ID [JSON_OPTIONS] [--long] | stop | abandon [REASON] | autopilot [JSON_OPTIONS] [--long]
   challenge mission write ID PATH | show ID | delete ID | settings [JSON_OPTIONS]
   challenge performance run [JSON_OPTIONS] [--long] | results [RUN_ID]
   challenge findings list | create JSON | show FINGERPRINT | repro FINGERPRINT
@@ -201,6 +201,7 @@ async function command(input) {
     if (action === 'show' || action === 'delete') return call('mission_' + action, { id: arg });
     if (action === 'settings') return call('mission_settings', json(arg));
     if (action === 'stop') return call('mission_stop');
+    if (action === 'abandon') return call('mission_abandon', arg ? { reason: arg } : {});
     if (action === 'run' || action === 'autopilot') {
       const args = { ...json(action === 'run' ? more : arg), ...(options.long && { long: true }) };
       if (options.network !== undefined) args.network = options.network;

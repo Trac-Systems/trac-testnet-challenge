@@ -71,6 +71,9 @@ const specs = [
   ['mission_run', withNetworkRule('Run a mission by ID, or several public missions by IDs. Use the quoted maximum as confirmTnk after the tester approves it. Explore uses the running Autopilot approval. Set waitSeconds to wait for a result. Custom JavaScript runs under your user account with network access.'),
     { id: string, ids, network, confirmTnk: testnetConsent.confirmTnk, ...missionOptions, waitSeconds }, []],
   ['mission_stop', 'Stop sending mission transactions and return any temporary TNK to the Challenge wallet.', {}, [], 'local'],
+  ['mission_abandon', 'Give up a stopped public testnet run that is only waiting for an escrow refund epoch, so the next mission can start. The escrow itself stays on the chain and is still refunded by its own deadline.', {
+    reason: { type: 'string', description: 'One short line on why the run is being given up.' },
+  }, [], 'local'],
   ['autopilot', withNetworkRule('Run built-in checks, then Explore for up to 60 minutes. For testnet, get one quote and pass the approved total as confirmTnk. Set skipBuiltIns to go straight to Explore and waitSeconds to wait until Explore is ready or the run ends.'),
     { focus: string, network, confirmTnk: testnetConsent.confirmTnk, ...missionOptions, skipBuiltIns: boolean, waitSeconds }, []],
   ['performance_run', withNetworkRule('Run the five load checks on disposable private networks. Set long for the full load and ten-minute run.'),
