@@ -4,7 +4,7 @@ The Challenge runs standalone or in AgentHub. Wallet-backed sessions use the pub
 Autopilot and Explore. Walletless readers inspect public state. See [Where to run missions](../README.md#where-to-run-missions). Public findings can go to Trac-Systems/main_settlement_bus issues.
 Security findings use the private GitHub reporting workflow.
 
-Target: MSB v0.3.0-beta.8 with trac-peer 0.6.0-beta.1 (testnet channel `2222trac2network2msb2testnet2222`, bootstrap c184f4ad…; beta.3 nodes on the
+Target: MSB v0.3.0-beta.9 with trac-peer 0.6.0-beta.2 (testnet channel `2222trac2network2msb2testnet2222`, bootstrap c184f4ad…; beta.3 nodes on the
 same network are compatible: same channel, bootstrap and wire format).
 
 ## Processes
