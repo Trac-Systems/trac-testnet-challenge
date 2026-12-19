@@ -59,16 +59,16 @@ export async function startRpc(node, { allowWrite = () => false, maxConnections 
   };
 }
 
-export async function startBetaReader(data) {
+export async function startBetaReader(data, homeRouter) {
   const directory = await mkdtemp(join(data, 'beta-reader-'));
-  return openBetaSession(() => openBetaNode(readerConfig(directory)), () => rm(directory, { recursive: true, force: true }));
+  return openBetaSession(() => openBetaNode(readerConfig(directory, homeRouter)), () => rm(directory, { recursive: true, force: true }));
 }
 
-export async function startBetaWallet(data, wallet) {
+export async function startBetaWallet(data, wallet, homeRouter) {
   // The store holds the Autobase writer key. It must survive a validator restart.
   const directory = join(data, 'testnet-node', wallet.address);
   await privateDir(directory);
-  return openBetaSession(() => openBetaNode(testnetConfig(directory), wallet));
+  return openBetaSession(() => openBetaNode(testnetConfig(directory, homeRouter), wallet));
 }
 
 export async function openBetaSession(openNode, removeStore) {
