@@ -3,6 +3,7 @@ import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkEndpoints } from './endpoints.mjs';
 import { Findings } from './findings.mjs';
+import { homeRouterSetting, readHomeRouter } from './home-router.mjs';
 import { Missions } from './missions.mjs';
 import { maxWaitSeconds, testnetFaucet } from './mission-options.mjs';
 import { frozenStatus, frozenWarning, nodeDetails, nodeHealth, nodeStatus, RECOVER_MS, RECOVERY_GAP_MS,
@@ -55,6 +56,7 @@ export function whitelistMessage({ state, stake, request, frozen }) {
 export class Challenge {
   #tail = Promise.resolve();
   #closing = false;
+  #homeRouter = false;
   #autoJoinTimer = null;
   #syncTimer = null;
   #autoJoinRun = null;
@@ -121,11 +123,12 @@ export class Challenge {
     const wallet = exists ? await this.walletStore.load() : null;
     this.address = wallet?.address;
     if (this.mode !== 'testnet') return;
+    this.#homeRouter = (await readHomeRouter(this.data)) ?? false;
     if (this.readOnly) {
       if (this.tnkBudget !== undefined) throw new Error('A TNK budget requires a wallet-backed public testnet session.');
       this.testnetSession = 'reader';
       onReader();
-      this.testnet = await this.openTestnetReader(this.data);
+      this.testnet = await this.openTestnetReader(this.data, this.#homeRouter);
       this.#sampleNode();
       return;
     }
@@ -134,7 +137,7 @@ export class Challenge {
   }
 
   async #connectWallet(wallet) {
-    const session = await this.openTestnetWallet(this.data, wallet);
+    const session = await this.openTestnetWallet(this.data, wallet, this.#homeRouter);
     try {
       const writes = new TestnetWrites(this.data, session.node, { assertNetwork: this.assertTestnetNetwork,
         ...this.testnetClock, settings: () => this.missions.settings });
@@ -188,10 +191,16 @@ export class Challenge {
   }
 
   async #nodeStatus() {
-    if (this.mode !== 'testnet') return nodeStatus(this.localNode, this.mode, this.rpc);
+    // Take the node snapshot first; reading the saved setting afterwards keeps one reply from mixing two nodes.
+    if (this.mode !== 'testnet') return { ...await nodeStatus(this.localNode, this.mode, this.rpc), ...await this.#homeRouterProfile() };
     const health = this.#testnetHealth();
     const details = await this.#testnetDetails(health);
-    return { ...health, ...details, testnetSession: this.testnetSession, recoveries: this.#recoveries };
+    return { ...health, ...details, ...await this.#homeRouterProfile(), testnetSession: this.testnetSession, recoveries: this.#recoveries };
+  }
+
+  async #homeRouterProfile() {
+    const saved = await readHomeRouter(this.data);
+    return { homeRouter: saved ?? false, homeRouterConfigured: saved !== null, homeRouterActive: this.#homeRouter };
   }
 
   #testnetDetails(health) {
@@ -570,6 +579,7 @@ export class Challenge {
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
     switch (name) {
       case 'status': return this.status();
+      case 'home_router': return homeRouterSetting(this.data, args);
       case 'notes': return { notes: await this.#notes(50) };
       case 'note_add': return this.#exclusive(() => this.#addNote(args.text));
       case 'wallet': return this.#wallet();

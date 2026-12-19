@@ -14,6 +14,7 @@ import { WalletStore } from '../src/wallet.mjs';
 const usage = `Trac Testnet Challenge
   challenge start [--foreground] [--network private|testnet] [--data DIRECTORY] [--read-only | --tnk-budget AMOUNT]
   challenge stop | status --json | logs | mcp | console
+  challenge home-router [on|off] [--data DIRECTORY]
   challenge wallet create | import PATH | show
   challenge key info [--file PATH] --json
   challenge network up [PEER_COUNT] | down | status
@@ -135,6 +136,12 @@ async function command(input) {
   if (group === 'start') return start(data, mode, options, call);
   if (group === 'stop') return stop(data, call);
   if (group === 'status') return status(call);
+  if (group === 'home-router') {
+    if (arg !== undefined || (action !== undefined && action !== 'on' && action !== 'off')) {
+      throw new Error('Use challenge home-router [on|off].');
+    }
+    return call('home_router', action === undefined ? {} : { enable: action === 'on' });
+  }
   if (group === 'logs') {
     const file = msbLogPath(data);
     const [activity, diagnostics] = await Promise.all([readLog(logPath(data)), readLog(file)]);

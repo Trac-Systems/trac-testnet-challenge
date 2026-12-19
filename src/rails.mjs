@@ -25,20 +25,20 @@ export function networkMode(mode = 'private') {
   return mode;
 }
 
-export function readerConfig(storesDirectory) {
-  return betaConfig(storesDirectory, false);
+export function readerConfig(storesDirectory, homeRouter = false) {
+  return betaConfig(storesDirectory, false, homeRouter);
 }
 
-export function testnetConfig(storesDirectory) {
-  const config = betaConfig(storesDirectory, true);
+export function testnetConfig(storesDirectory, homeRouter = false) {
+  const config = betaConfig(storesDirectory, true, homeRouter);
   testnetWriters.add(config);
   return config;
 }
 
-function betaConfig(storesDirectory, enableWallet) {
+function betaConfig(storesDirectory, enableWallet, homeRouter) {
   const config = createConfig(ENV.TESTNET1, {
     ...options, storesDirectory, bootstrap: BETA_BOOTSTRAP, channel: BETA_CHANNEL,
-    dhtBootstrap: BETA_DHT, enableWallet,
+    dhtBootstrap: BETA_DHT, enableWallet, homeRouter,
     ...(enableWallet && { maxPeers: 64, maxParallel: 16, maxServerConnections: 32, maxClientConnections: 32 }),
   });
   if (!isBetaConfig(config) || config.enableWallet !== enableWallet) {

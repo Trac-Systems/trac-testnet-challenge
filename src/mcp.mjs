@@ -27,6 +27,8 @@ const startPrompt = {
 };
 const specs = [
   ['status', 'Read the Challenge status.', {}, [], 'read'],
+  ['home_router', 'Read the saved home router mode, or set enable to turn it on or off. Changes take effect after the app restarts.',
+    { enable: boolean }, [], 'local'],
   ['start_prompt', withNetworkRule('Read the instructions for running the Challenge continuously.'), {}, [], 'read'],
   ['mission_guide', withNetworkRule('Read how to write a custom mission and check its result.'), {}, [], 'read'],
   ['notes', 'Read your latest 50 Challenge notes, newest last.', {}, [], 'read'],

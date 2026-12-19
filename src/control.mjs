@@ -5,6 +5,7 @@ import { appendFile, link, mkdtemp, open, readFile, rename, rm, writeFile } from
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Challenge } from './challenge.mjs';
+import { homeRouterSetting } from './home-router.mjs';
 import { maxWaitSeconds } from './mission-options.mjs';
 import { captureMsbConsole, createMsbLog } from './msb-log.mjs';
 import { HOST, networkMode, READER_LIMIT_MS } from './rails.mjs';
@@ -186,6 +187,7 @@ export async function serve(data, mode, { installSignals = true, hardExit = code
 }
 
 export async function callControl(data, name, args = {}, { fetcher = fetch, timeout } = {}) {
+  if (name === 'home_router') return homeRouterSetting(data, args);
   const wait = args?.waitSeconds;
   const waiting = (name === 'mission_run' || name === 'autopilot') && Number.isInteger(wait) && wait >= 1 && wait <= maxWaitSeconds;
   timeout ??= 150_000 + (waiting ? wait * 1000 : 0);
