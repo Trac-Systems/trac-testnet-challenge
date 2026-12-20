@@ -174,7 +174,16 @@ export class PrivateNetwork {
       body: JSON.stringify({ payload: Buffer.from(JSON.stringify(payload)).toString('base64') }),
       signal: AbortSignal.timeout(20_000),
     });
-    return { status: response.status, body: await response.json() };
+    const text = await response.text();
+    let body = null;
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = { error: text };
+      }
+    }
+    return { status: response.status, body };
   }
 
   async openReader(directory, onEmpty) {
