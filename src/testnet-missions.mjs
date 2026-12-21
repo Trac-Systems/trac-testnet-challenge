@@ -92,6 +92,26 @@ export class TestnetMissions {
   get primary() { return this.node; }
   get target() { return 'testnet'; }
 
+  /**
+   * Drop the run so the next testnet mission can start, without waiting for the refund epoch.
+   *
+   * A PENDING escrow only refunds once `epoch >= refundEpoch`, which on the shared testnet can be an
+   * hour away. While the lock sits in `spending.mission.locks`, `clean()` returns false and
+   * `begin()` refuses every later run. Abandoning clears the runner's own bookkeeping so the queue
+   * moves on; the chain still owns the escrow, and the Challenge's cleanup keeps refunding pending
+   * locks it can see on the node (it looks the lock up again by id, not from this list).
+   */
+  async abandon({ reason = 'abandoned by the tester' } = {}) {
+    const run = this.writes.mission;
+    if (!run) return { abandoned: false };
+    if (run.pending) throw new TestnetMissionBlocked('Wait for the signed confirmation of ' + run.pending.tx + ' before abandoning this run.');
+    if (this.writes.busy) throw new TestnetMissionBlocked('Wait for the current write to finish before abandoning this run.');
+    const locks = [...(run.locks ?? [])];
+    await this.writes.saveMission(null);
+    this.wallets = [];
+    return { abandoned: true, id: run.id, locks, reason };
+  }
+
   assertReady() {
     this.writes.assertNetwork(this.node);
     const { frozen, synced, recoveries } = this.health();
